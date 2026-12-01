@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useLab } from '../../context/LabContext';
 import { DiagnosticSample, SampleStatus, Patient } from '../../types';
 import { 
@@ -82,6 +82,23 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
 
   // Toast notification
   const [sampleToast, setSampleToast] = useState<string | null>(null);
+
+  // Show confirmation toast when patient specimen is forwarded from Patient Management
+  useEffect(() => {
+    try {
+      const forwardedToast = sessionStorage.getItem('ldms_sample_forward_toast');
+      if (forwardedToast) {
+        sessionStorage.removeItem('ldms_sample_forward_toast');
+        setSampleToast(forwardedToast);
+        setFilterStatus('ALL');
+        setSearchQuery('');
+        setFromDate('');
+        setToDate('');
+        setCurrentPage(1);
+        setTimeout(() => setSampleToast(null), 6000);
+      }
+    } catch {}
+  }, []);
 
   // Robust clipboard copy handler with fallback for HTTP / non-secure origins
   const handleCopyText = async (text: string, label: string, key: string) => {

@@ -30,6 +30,8 @@ import {
   generateDuePaymentReceiptA4Html,
   generateDuePaymentReceiptThermal88mmHtml
 } from '../../utils/printTemplates';
+import { resolveDiagnosticTestItem } from '../../utils/testUtils';
+import { ManualTestAdder } from '../common/ManualTestAdder';
 
 interface TestBookingBillingProps {
   onNavigate?: (tab: string) => void;
@@ -129,13 +131,13 @@ export const TestBookingBilling: React.FC<TestBookingBillingProps> = () => {
     setShowPatientDropdown(false);
     setReferringDoctorId(p.referringDoctorId || '');
 
-    // Fetch tests from patient registration (Master Catalog)
+    // Fetch tests from patient registration (Master Catalog & Manual Custom tests)
     if (p.selectedTestIds && p.selectedTestIds.length > 0) {
       setSelectedTestIds(p.selectedTestIds);
     } else if (p.selectedTestNames && p.selectedTestNames.length > 0) {
       const matched = p.selectedTestNames
-        .map(name => tests.find(t => t.name.toLowerCase() === name.toLowerCase())?.id)
-        .filter((id): id is string => Boolean(id));
+        .map(name => resolveDiagnosticTestItem(name, tests).id)
+        .filter(Boolean);
       setSelectedTestIds(matched);
     } else {
       setSelectedTestIds([]);
@@ -176,10 +178,9 @@ export const TestBookingBilling: React.FC<TestBookingBillingProps> = () => {
     }
   };
 
-  // Calculate Cart Subtotal
+  // Calculate Cart Subtotal (supports Master Catalog & Manual Custom tests)
   const testsSubtotal = selectedTestIds.reduce((sum, id) => {
-    const t = tests.find(item => item.id === id);
-    return sum + (t ? t.price : 0);
+    return sum + resolveDiagnosticTestItem(id, tests).price;
   }, 0);
 
   const packagesSubtotal = selectedPackageIds.reduce((sum, id) => {
@@ -509,7 +510,7 @@ export const TestBookingBilling: React.FC<TestBookingBillingProps> = () => {
             {selectedTestIds.length === 0 && selectedPackageIds.length === 0 ? (
               <div className="p-8 text-center bg-slate-50 border border-dashed border-slate-200 rounded-xl text-xs text-slate-500">
                 {selectedPatient ? (
-                  <span>No tests were pre-selected for this patient. Use "+ Add Extra Test from Catalog" above to add tests.</span>
+                  <span>No tests were pre-selected for this patient. Use "+ Add Extra Test from Catalog" or add manually below.</span>
                 ) : (
                   <span>Select a patient above to view their prescribed investigations and generate bill.</span>
                 )}
@@ -518,8 +519,7 @@ export const TestBookingBilling: React.FC<TestBookingBillingProps> = () => {
               <div className="space-y-2">
                 <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden text-xs">
                   {selectedTestIds.map(tId => {
-                    const t = tests.find(item => item.id === tId);
-                    if (!t) return null;
+                    const t = resolveDiagnosticTestItem(tId, tests);
                     return (
                       <div key={t.id} className="p-3 flex items-center justify-between hover:bg-slate-50/70 transition">
                         <div>
@@ -545,6 +545,14 @@ export const TestBookingBilling: React.FC<TestBookingBillingProps> = () => {
                 </div>
               </div>
             )}
+
+            <div className="mt-3">
+              <ManualTestAdder
+                accentColor="blue"
+                onAddCustomTest={(customId) => setSelectedTestIds(prev => [...prev, customId])}
+                placeholder="Manual Test Name (admin custom add)..."
+              />
+            </div>
           </div>
 
         </div>
@@ -681,7 +689,7 @@ export const TestBookingBilling: React.FC<TestBookingBillingProps> = () => {
           <button
             type="button"
             onClick={handleCreateBooking}
-            disabled={grossTotal === 0 || !selectedPatientId}
+            disabled={(selectedTestIds.length === 0 && selectedPackageIds.length === 0) || !selectedPatientId}
             className="w-full py-3 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 text-white font-bold rounded-xl text-xs shadow-md shadow-blue-500/20 transition flex items-center justify-center gap-2 cursor-pointer"
           >
             <CheckCircle className="w-4 h-4" />

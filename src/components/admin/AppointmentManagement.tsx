@@ -29,6 +29,8 @@ import {
 } from 'lucide-react';
 import { printIsolatedContent } from '../../utils/printUtils';
 import { generateAppointmentA4Html, generateAppointmentThermal88mmHtml } from '../../utils/printTemplates';
+import { resolveDiagnosticTestItem } from '../../utils/testUtils';
+import { DiagnosticTestsChecklistField } from '../common/DiagnosticTestsChecklistField';
 
 interface AppointmentManagementProps {
   onNavigate?: (tab: string) => void;
@@ -88,27 +90,6 @@ export const AppointmentManagement: React.FC<AppointmentManagementProps> = ({ on
   const [editSelectedTestIds, setEditSelectedTestIds] = useState<string[]>([]);
   const [editStatus, setEditStatus] = useState<AppointmentStatus>('BOOKED');
   const [editTestSearchTerm, setEditTestSearchTerm] = useState('');
-
-  // Filtered Tests for Modals
-  const filteredNewTests = useMemo(() => {
-    const q = newTestSearchTerm.trim().toLowerCase();
-    if (!q) return tests;
-    return tests.filter(t => 
-      t.name.toLowerCase().includes(q) ||
-      t.code.toLowerCase().includes(q) ||
-      t.category.toLowerCase().includes(q)
-    );
-  }, [tests, newTestSearchTerm]);
-
-  const filteredEditTests = useMemo(() => {
-    const q = editTestSearchTerm.trim().toLowerCase();
-    if (!q) return tests;
-    return tests.filter(t => 
-      t.name.toLowerCase().includes(q) ||
-      t.code.toLowerCase().includes(q) ||
-      t.category.toLowerCase().includes(q)
-    );
-  }, [tests, editTestSearchTerm]);
 
   // Delete Confirmation Modal State
   const [deletingAppointment, setDeletingAppointment] = useState<Appointment | null>(null);
@@ -234,10 +215,13 @@ export const AppointmentManagement: React.FC<AppointmentManagementProps> = ({ on
       ? editingAppointment.status
       : editStatus;
 
+    const cleanMobile = editMobile.replace(/\D/g, '').trim();
+    const resolvedTestNames = editSelectedTestIds.map(id => resolveDiagnosticTestItem(id, tests).name);
+
     updateAppointment(editingAppointment.id, {
       patientName: editPatientName,
       parentOrSpouseName: editParentOrSpouseName.trim() || undefined,
-      mobile: editMobile.replace(/\D/g, '').trim(),
+      mobile: cleanMobile,
       date: editDate,
       time: editTime,
       isHomeCollection: editIsHomeCollection,
@@ -246,6 +230,18 @@ export const AppointmentManagement: React.FC<AppointmentManagementProps> = ({ on
       selectedTestIds: editSelectedTestIds,
       status: finalStatus
     });
+
+    // Also sync updated tests & demographics to any linked Patient registration record
+    const linkedPatient = patients.find(p => p.appointmentId === editingAppointment.id);
+    if (linkedPatient) {
+      updatePatient(linkedPatient.id, {
+        name: editPatientName.trim() || linkedPatient.name,
+        parentOrSpouseName: editParentOrSpouseName.trim() || linkedPatient.parentOrSpouseName,
+        mobile: cleanMobile || linkedPatient.mobile,
+        selectedTestIds: editSelectedTestIds,
+        selectedTestNames: resolvedTestNames
+      });
+    }
 
     setEditingAppointment(null);
   };
@@ -267,19 +263,25 @@ export const AppointmentManagement: React.FC<AppointmentManagementProps> = ({ on
       p.mobile === cleanMobile && p.name.trim().toLowerCase() === apt.patientName.trim().toLowerCase()
     );
 
+    const resolvedNames = (apt.selectedTestIds || []).map(id => resolveDiagnosticTestItem(id, tests).name);
+
     let regRef = '';
     if (exactMatch) {
       // Already registered for this exact appointment, update tests if needed
+      const nextIds = (apt.selectedTestIds && apt.selectedTestIds.length > 0) ? apt.selectedTestIds : exactMatch.selectedTestIds;
       updatePatient(exactMatch.id, {
         appointmentId: apt.id,
-        selectedTestIds: (apt.selectedTestIds && apt.selectedTestIds.length > 0) ? apt.selectedTestIds : exactMatch.selectedTestIds
+        selectedTestIds: nextIds,
+        selectedTestNames: (nextIds || []).map(id => resolveDiagnosticTestItem(id, tests).name)
       });
       regRef = exactMatch.refNumber;
     } else if (existingProfile && !existingProfile.appointmentId) {
       // Existing patient record without an assigned appointment gets this appointment
+      const nextIds = (apt.selectedTestIds && apt.selectedTestIds.length > 0) ? apt.selectedTestIds : existingProfile.selectedTestIds;
       updatePatient(existingProfile.id, {
         appointmentId: apt.id,
-        selectedTestIds: (apt.selectedTestIds && apt.selectedTestIds.length > 0) ? apt.selectedTestIds : existingProfile.selectedTestIds
+        selectedTestIds: nextIds,
+        selectedTestNames: (nextIds || []).map(id => resolveDiagnosticTestItem(id, tests).name)
       });
       regRef = existingProfile.refNumber;
     } else {
@@ -304,7 +306,7 @@ export const AppointmentManagement: React.FC<AppointmentManagementProps> = ({ on
         medicalHistory: apt.medicalHistory?.trim() || existingProfile?.medicalHistory || undefined,
         specialInstructions: apt.notes ? `Forwarded from Appointment #${apt.id}: ${apt.notes}` : `Forwarded from Appointment #${apt.id}`,
         selectedTestIds: apt.selectedTestIds || [],
-        selectedTestNames: (apt.selectedTestIds || []).map(id => tests.find(t => t.id === id)?.name || id),
+        selectedTestNames: resolvedNames,
         appointmentId: apt.id,
         outstandingBalance: 0
       });
@@ -1073,78 +1075,15 @@ export const AppointmentManagement: React.FC<AppointmentManagementProps> = ({ on
                 </div>
               )}
 
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="block font-semibold text-slate-700">
-                    Diagnostic Tests Requested ({selectedTestIds.length} selected)
-                  </label>
-                  {selectedTestIds.length > 0 && (
-                    <span className="text-[10px] text-blue-700 font-bold bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
-                      Total: ₹{selectedTestIds.reduce((sum, id) => sum + (tests.find(t => t.id === id)?.price || 0), 0)}
-                    </span>
-                  )}
-                </div>
-
-                {/* Test Search with cross sign */}
-                <div className="relative mb-2">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={newTestSearchTerm}
-                    onChange={(e) => setNewTestSearchTerm(e.target.value)}
-                    placeholder="Search diagnostic tests by name, code, or category..."
-                    className="w-full pl-8 pr-8 py-1.5 bg-slate-50 border border-slate-300 rounded-xl text-xs focus:bg-white focus:border-blue-600 outline-none"
-                  />
-                  {newTestSearchTerm && (
-                    <button
-                      type="button"
-                      onClick={() => setNewTestSearchTerm('')}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-600 rounded-md hover:bg-slate-200 transition"
-                      title="Clear test search"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-
-                <div className="max-h-36 overflow-y-auto border border-slate-200 rounded-xl p-2 space-y-1 bg-slate-50">
-                  {filteredNewTests.length === 0 ? (
-                    <div className="py-3 text-center text-slate-400 text-[11px]">
-                      No diagnostic tests found matching "{newTestSearchTerm}".
-                    </div>
-                  ) : (
-                    filteredNewTests.map(t => {
-                      const isChecked = selectedTestIds.includes(t.id);
-                      return (
-                        <label 
-                          key={t.id} 
-                          className={`flex items-center gap-2 p-1.5 rounded-lg cursor-pointer transition ${
-                            isChecked ? 'bg-blue-50/80 border border-blue-200' : 'hover:bg-white'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={isChecked}
-                            onChange={(e) => {
-                              if (e.target.checked) {
-                                setSelectedTestIds(prev => [...prev, t.id]);
-                              } else {
-                                setSelectedTestIds(prev => prev.filter(id => id !== t.id));
-                              }
-                            }}
-                            className="rounded text-blue-600 focus:ring-blue-500"
-                          />
-                          <div className="flex-1 min-w-0">
-                            <span className="font-semibold text-slate-800 text-xs block truncate">{t.name}</span>
-                            <span className="text-[10px] text-slate-400 font-mono">{t.code} • {t.category}</span>
-                          </div>
-                          <span className="text-[11px] font-mono font-bold text-slate-700 ml-2">₹{t.price}</span>
-                        </label>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
+              <DiagnosticTestsChecklistField
+                label="Diagnostic Tests Requested"
+                tests={tests}
+                selectedIds={selectedTestIds}
+                onChangeSelectedIds={setSelectedTestIds}
+                searchTerm={newTestSearchTerm}
+                onChangeSearchTerm={setNewTestSearchTerm}
+                accentColor="blue"
+              />
 
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Notes / Instructions</label>
@@ -1315,79 +1254,15 @@ export const AppointmentManagement: React.FC<AppointmentManagementProps> = ({ on
                 </div>
               )}
 
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="block font-semibold text-slate-700">
-                    Diagnostic Tests ({editSelectedTestIds.length} selected)
-                  </label>
-                  {editSelectedTestIds.length > 0 && (
-                    <span className="text-[10px] text-amber-700 font-bold bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
-                      Total: ₹{editSelectedTestIds.reduce((sum, id) => sum + (tests.find(t => t.id === id)?.price || 0), 0)}
-                    </span>
-                  )}
-                </div>
-
-                {/* Diagnostic Tests Search Option with cross sign */}
-                <div className="relative mb-2">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={editTestSearchTerm}
-                    onChange={(e) => setEditTestSearchTerm(e.target.value)}
-                    placeholder="Search diagnostic tests by name, code (e.g. BIO-002), or category..."
-                    className="w-full pl-8 pr-8 py-1.5 bg-slate-50 border border-slate-300 rounded-xl text-xs focus:bg-white focus:border-amber-600 outline-none"
-                  />
-                  {editTestSearchTerm && (
-                    <button
-                      type="button"
-                      onClick={() => setEditTestSearchTerm('')}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-600 rounded-md hover:bg-slate-200 transition cursor-pointer"
-                      title="Clear test search"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-
-                {/* Filtered Diagnostic Tests Selection List */}
-                <div className="max-h-36 overflow-y-auto border border-slate-200 rounded-xl p-2 space-y-1 bg-slate-50">
-                  {filteredEditTests.length === 0 ? (
-                    <div className="py-3 text-center text-slate-400 text-[11px]">
-                      No diagnostic tests found matching "{editTestSearchTerm}".
-                    </div>
-                  ) : (
-                    filteredEditTests.map(t => {
-                      const isChecked = editSelectedTestIds.includes(t.id);
-                      return (
-                        <label 
-                          key={t.id} 
-                          className={`flex items-center gap-2 p-1.5 rounded-lg cursor-pointer transition ${
-                            isChecked ? 'bg-amber-50/80 border border-amber-200' : 'hover:bg-white'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={isChecked}
-                            onChange={(e) => {
-                              if (e.target.checked) {
-                                setEditSelectedTestIds(prev => [...prev, t.id]);
-                              } else {
-                                setEditSelectedTestIds(prev => prev.filter(id => id !== t.id));
-                              }
-                            }}
-                            className="rounded text-amber-600 focus:ring-amber-500"
-                          />
-                          <div className="flex-1 min-w-0">
-                            <span className="font-semibold text-slate-800 text-xs block truncate">{t.name}</span>
-                            <span className="text-[10px] text-slate-400 font-mono">{t.code} • {t.category}</span>
-                          </div>
-                          <span className="text-[11px] font-mono font-bold text-slate-700 ml-2">₹{t.price}</span>
-                        </label>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
+              <DiagnosticTestsChecklistField
+                label="Diagnostic Tests"
+                tests={tests}
+                selectedIds={editSelectedTestIds}
+                onChangeSelectedIds={setEditSelectedTestIds}
+                searchTerm={editTestSearchTerm}
+                onChangeSearchTerm={setEditTestSearchTerm}
+                accentColor="amber"
+              />
 
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Notes / Instructions</label>

@@ -1,4 +1,126 @@
 import { Patient, TestBooking, LabSettings, DiagnosticReport, DiagnosticTest, TestPackage, Appointment, DiagnosticSample } from '../types';
+import { resolveDiagnosticTestItem } from './testUtils';
+
+const EXCLUDED_PRINT_INVOICES = new Set([
+  'INV-2026-09046',
+  'INV-2026-09059',
+  'INV-2026-09058',
+  'INV-2026-09060'
+]);
+
+interface PrintCatalogItem {
+  id: string;
+  code: string;
+  name: string;
+  category: string;
+  sampleType: string;
+  price: number;
+  source: string;
+}
+
+function buildPatientPrintBillingSummary(
+  patient: Patient,
+  bookings: TestBooking[],
+  tests: DiagnosticTest[],
+  packages: TestPackage[] = []
+) {
+  const patientBookings = bookings.filter(
+    b =>
+      (b.patientId === patient.id || b.patientRef === patient.refNumber) &&
+      !EXCLUDED_PRINT_INVOICES.has(b.invoiceNumber)
+  );
+
+  const catalogItemsMap = new Map<string, PrintCatalogItem>();
+  const addItem = (idOrName: string, source: string) => {
+    const resolved = resolveDiagnosticTestItem(idOrName, tests);
+    if (!catalogItemsMap.has(resolved.id)) {
+      catalogItemsMap.set(resolved.id, {
+        id: resolved.id,
+        code: resolved.code,
+        name: resolved.name,
+        category: resolved.category,
+        sampleType: resolved.sampleType,
+        price: resolved.price,
+        source
+      });
+    }
+  };
+
+  if (patient.selectedTestIds && patient.selectedTestIds.length > 0) {
+    patient.selectedTestIds.forEach(id => addItem(id, 'Master Catalog Registration'));
+  }
+
+  if (patient.selectedTestNames && patient.selectedTestNames.length > 0) {
+    patient.selectedTestNames.forEach(tName => {
+      const resolved = resolveDiagnosticTestItem(tName, tests);
+      const alreadyHas = Array.from(catalogItemsMap.values()).some(
+        item => item.name.trim().toLowerCase() === resolved.name.trim().toLowerCase()
+      );
+      if (!alreadyHas) {
+        addItem(tName, 'Master Catalog Registration');
+      }
+    });
+  }
+
+  // Merge updated tests/packages added during POS Billing encounters
+  patientBookings.forEach(b => {
+    (b.testIds || []).forEach(tid => {
+      const resolved = resolveDiagnosticTestItem(tid, tests);
+      const alreadyHas = Array.from(catalogItemsMap.values()).some(
+        item => item.id === resolved.id || item.name.trim().toLowerCase() === resolved.name.trim().toLowerCase()
+      );
+      if (!alreadyHas) {
+        addItem(tid, `POS Billing (${b.invoiceNumber})`);
+      }
+    });
+    (b.packageIds || []).forEach(pid => {
+      const pkg = packages.find(p => p.id === pid);
+      if (pkg && !catalogItemsMap.has(pkg.id)) {
+        catalogItemsMap.set(pkg.id, {
+          id: pkg.id,
+          code: 'PKG',
+          name: pkg.name,
+          category: 'Health Package',
+          sampleType: 'Multiple',
+          price: pkg.packagePrice,
+          source: `POS Billing (${b.invoiceNumber})`
+        });
+      }
+    });
+  });
+
+  const catalogItems = Array.from(catalogItemsMap.values());
+  const totalCatalogMoney = catalogItems.reduce((acc, item) => acc + (item.price || 0), 0);
+  const totalDiscount = patientBookings.reduce((sum, b) => sum + (b.discountAmount || 0), 0);
+  const totalPaidFromBookings = patientBookings.reduce((sum, b) => sum + (b.paidAmount || 0), 0);
+  const totalDueFromBookings = patientBookings.reduce((sum, b) => sum + (b.dueAmount || 0), 0);
+
+  const isExplicitlyPaid =
+    patient.paymentStatus === 'PAID' && (patient.outstandingBalance || 0) <= 0;
+  const bookingsFullySettled =
+    patientBookings.length > 0 && totalPaidFromBookings > 0 && totalDueFromBookings === 0;
+
+  const dueBalance =
+    (patient.outstandingBalance || 0) > 0
+      ? patient.outstandingBalance
+      : isExplicitlyPaid || bookingsFullySettled
+      ? 0
+      : Math.max(0, totalCatalogMoney - totalDiscount - totalPaidFromBookings);
+
+  const totalPaid =
+    isExplicitlyPaid && totalPaidFromBookings === 0
+      ? Math.max(0, totalCatalogMoney - totalDiscount)
+      : totalPaidFromBookings;
+
+  return {
+    patientBookings,
+    catalogItems,
+    totalCatalogMoney,
+    totalDiscount,
+    totalPaid,
+    dueBalance
+  };
+}
 
 /**
  * Generates an isolated A4 Patient Registration Slip / EHR Card
@@ -12,91 +134,12 @@ export function generatePatientA4Html(
   tests: DiagnosticTest[] = [],
   packages: TestPackage[] = []
 ): string {
-  const EXCLUDED_INVOICE_NUMBERS = new Set([
-    'INV-2026-09046',
-    'INV-2026-09059',
-    'INV-2026-09058',
-    'INV-2026-09060'
-  ]);
-
-  const patientBookings = bookings.filter(b => 
-    (b.patientId === patient.id || b.patientRef === patient.refNumber) &&
-    !EXCLUDED_INVOICE_NUMBERS.has(b.invoiceNumber)
-  );
-
-  // Collect all test items from patient's registration and/or bookings
-  interface CatalogItem {
-    id: string;
-    code: string;
-    name: string;
-    category: string;
-    sampleType: string;
-    price: number;
-    source: string;
-  }
-
-  const catalogItemsMap = new Map<string, CatalogItem>();
-
-  // 1. From patient.selectedTestIds (selected directly from Diagnostic Investigation Master Catalog)
-  if (patient.selectedTestIds && patient.selectedTestIds.length > 0) {
-    patient.selectedTestIds.forEach(id => {
-      const found = tests.find(t => t.id === id || t.code === id);
-      if (found) {
-        catalogItemsMap.set(found.id, {
-          id: found.id,
-          code: found.code,
-          name: found.name,
-          category: found.category,
-          sampleType: found.sampleType,
-          price: found.price,
-          source: 'Master Catalog Registration'
-        });
-      } else {
-        catalogItemsMap.set(id, {
-          id,
-          code: 'DIAG',
-          name: id,
-          category: 'Diagnostic Investigation',
-          sampleType: 'Specimen',
-          price: 0,
-          source: 'Master Catalog Registration'
-        });
-      }
-    });
-  }
-
-  // 2. From patient.selectedTestNames (in case test names are present without IDs)
-  if (patient.selectedTestNames && patient.selectedTestNames.length > 0) {
-    patient.selectedTestNames.forEach(tName => {
-      const found = tests.find(t => t.name.toLowerCase() === tName.toLowerCase() || t.id === tName);
-      const key = found ? found.id : tName;
-      if (!catalogItemsMap.has(key)) {
-        catalogItemsMap.set(key, {
-          id: key,
-          code: found ? found.code : 'DIAG',
-          name: found ? found.name : tName,
-          category: found ? found.category : 'Diagnostic Investigation',
-          sampleType: found ? found.sampleType : 'Specimen',
-          price: found ? found.price : 0,
-          source: 'Master Catalog Registration'
-        });
-      }
-    });
-  }
-
-  // Only manually filled/selected tests from patient registration are included (do not auto-fill from bookings)
-  const catalogItems = Array.from(catalogItemsMap.values());
-
-  // Calculate Total Money on the basis of Diagnostic Investigation Master Catalog
-  const totalCatalogMoney = catalogItems.reduce((acc, item) => acc + (item.price || 0), 0);
-
-  // Financial summary taking bookings and balances into account
-  const totalBilled = patientBookings.reduce((sum, b) => sum + (b.netPayable || 0), 0) || totalCatalogMoney;
-  const totalPaid = patientBookings.reduce((sum, b) => sum + (b.paidAmount || 0), 0);
-  const totalDiscount = patientBookings.reduce((sum, b) => sum + (b.discountAmount || 0), 0);
-  const dueBalance = patient.outstandingBalance > 0 
-    ? patient.outstandingBalance 
-    : Math.max(0, totalBilled - totalPaid);
+  const {
+    catalogItems,
+    totalCatalogMoney,
+    totalDiscount,
+    dueBalance
+  } = buildPatientPrintBillingSummary(patient, bookings, tests, packages);
 
   return `
     <div style="max-width: 820px; margin: 0 auto; padding: 20px; font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #0f172a; background: #ffffff;">
@@ -317,50 +360,13 @@ export function generatePatientThermal88mmHtml(
   tests: DiagnosticTest[] = [],
   packages: TestPackage[] = []
 ): string {
-  const EXCLUDED_INVOICE_NUMBERS = new Set([
-    'INV-2026-09046',
-    'INV-2026-09059',
-    'INV-2026-09058',
-    'INV-2026-09060'
-  ]);
-
-  const patientBookings = bookings.filter(b => 
-    (b.patientId === patient.id || b.patientRef === patient.refNumber) &&
-    !EXCLUDED_INVOICE_NUMBERS.has(b.invoiceNumber)
-  );
-
-  // Collect tests and pricing
-  interface ThermalCatalogItem {
-    name: string;
-    price: number;
-  }
-  const catalogMap = new Map<string, ThermalCatalogItem>();
-
-  if (patient.selectedTestIds && patient.selectedTestIds.length > 0) {
-    patient.selectedTestIds.forEach(id => {
-      const found = tests.find(t => t.id === id || t.code === id);
-      const name = found ? found.name : id;
-      catalogMap.set(name, { name, price: found ? found.price : 0 });
-    });
-  }
-
-  if (patient.selectedTestNames && patient.selectedTestNames.length > 0) {
-    patient.selectedTestNames.forEach(name => {
-      if (!catalogMap.has(name)) {
-        const found = tests.find(t => t.name.toLowerCase() === name.toLowerCase());
-        catalogMap.set(name, { name, price: found ? found.price : 0 });
-      }
-    });
-  }
-
-  // Tests are solely populated from patient registration (no auto-fill from past bookings)
-
-  const thermalItems = Array.from(catalogMap.values());
-  const totalCatalogMoney = thermalItems.reduce((acc, it) => acc + it.price, 0);
-  const totalPaid = patientBookings.reduce((sum, b) => sum + (b.paidAmount || 0), 0);
-  const dueBalance = patient.outstandingBalance > 0
-    ? patient.outstandingBalance
-    : Math.max(0, totalCatalogMoney - totalPaid);
+  const {
+    patientBookings,
+    catalogItems: thermalItems,
+    totalCatalogMoney,
+    totalPaid,
+    dueBalance
+  } = buildPatientPrintBillingSummary(patient, bookings, tests, packages);
 
   return `
     <div style="width: 76mm; margin: 0 auto; padding: 4px; font-family: 'Courier New', Courier, monospace; font-size: 11px; line-height: 1.3; color: #000;">
@@ -486,7 +492,7 @@ export function generatePatientThermal88mmHtml(
               <span>${b.invoiceNumber}</span>
               <span>Rs. ${b.netPayable}</span>
             </div>
-            <div style="color: #333;">${b.testIds.map(tid => tests.find(t => t.id === tid)?.name || tid).join(', ')}</div>
+            <div style="color: #333;">${b.testIds.map(tid => resolveDiagnosticTestItem(tid, tests).name).join(', ')}</div>
           </div>
         `).join('')}
         <div class="thermal-divider" style="border-top: 1px dashed #000; margin: 4px 0;"></div>
@@ -513,16 +519,17 @@ export function generateInvoiceA4Html(booking: TestBooking, patient: Patient, se
   // 1. Resolve from booking.testIds
   if (booking.testIds && booking.testIds.length > 0) {
     booking.testIds.forEach(id => {
-      const found = tests.find(t => t.id === id || t.code === id || t.name.toLowerCase() === id.toLowerCase());
-      const key = found ? found.id : id;
-      if (!catalogItemsMap.has(key)) {
-        catalogItemsMap.set(key, {
-          id: key,
-          code: found?.code || 'DIAG-001',
-          name: found?.name || `Diagnostic Test (${id})`,
-          department: found?.department || found?.category || 'General Pathology',
-          specimen: found?.sampleType || 'Blood / Serum Specimen',
-          price: found?.price || (booking.netPayable / Math.max(1, booking.testIds.length))
+      const resolved = resolveDiagnosticTestItem(id, tests);
+      if (!catalogItemsMap.has(resolved.id)) {
+        catalogItemsMap.set(resolved.id, {
+          id: resolved.id,
+          code: resolved.code,
+          name: resolved.name,
+          department: resolved.category || 'General Pathology',
+          specimen: resolved.sampleType || 'Blood / Serum Specimen',
+          price: resolved.price > 0 || resolved.isCustom
+            ? resolved.price
+            : booking.netPayable / Math.max(1, booking.testIds.length)
         });
       }
     });
@@ -531,16 +538,15 @@ export function generateInvoiceA4Html(booking: TestBooking, patient: Patient, se
   // 2. Fallback to patient.selectedTestIds
   if (catalogItemsMap.size === 0 && patient.selectedTestIds && patient.selectedTestIds.length > 0) {
     patient.selectedTestIds.forEach((id: string) => {
-      const found = tests.find(t => t.id === id || t.code === id || t.name.toLowerCase() === id.toLowerCase());
-      const key = found ? found.id : id;
-      if (!catalogItemsMap.has(key)) {
-        catalogItemsMap.set(key, {
-          id: key,
-          code: found?.code || 'DIAG-001',
-          name: found?.name || `Diagnostic Test (${id})`,
-          department: found?.department || found?.category || 'General Pathology',
-          specimen: found?.sampleType || 'Blood / Serum Specimen',
-          price: found?.price || 0
+      const resolved = resolveDiagnosticTestItem(id, tests);
+      if (!catalogItemsMap.has(resolved.id)) {
+        catalogItemsMap.set(resolved.id, {
+          id: resolved.id,
+          code: resolved.code,
+          name: resolved.name,
+          department: resolved.category || 'General Pathology',
+          specimen: resolved.sampleType || 'Blood / Serum Specimen',
+          price: resolved.price
         });
       }
     });
@@ -549,16 +555,15 @@ export function generateInvoiceA4Html(booking: TestBooking, patient: Patient, se
   // 3. Fallback to patient.selectedTestNames
   if (catalogItemsMap.size === 0 && patient.selectedTestNames && patient.selectedTestNames.length > 0) {
     patient.selectedTestNames.forEach(tName => {
-      const found = tests.find(t => t.name.toLowerCase() === tName.toLowerCase() || t.id === tName || t.code === tName);
-      const key = found ? found.id : tName;
-      if (!catalogItemsMap.has(key)) {
-        catalogItemsMap.set(key, {
-          id: key,
-          code: found?.code || 'DIAG-001',
-          name: found?.name || tName,
-          department: found?.department || found?.category || 'General Pathology',
-          specimen: found?.sampleType || 'Blood / Serum Specimen',
-          price: found?.price || 0
+      const resolved = resolveDiagnosticTestItem(tName, tests);
+      if (!catalogItemsMap.has(resolved.id)) {
+        catalogItemsMap.set(resolved.id, {
+          id: resolved.id,
+          code: resolved.code,
+          name: resolved.name,
+          department: resolved.category || 'General Pathology',
+          specimen: resolved.sampleType || 'Blood / Serum Specimen',
+          price: resolved.price
         });
       }
     });
@@ -757,11 +762,14 @@ export function generateInvoiceA4Html(booking: TestBooking, patient: Patient, se
  */
 export function generateInvoiceThermal88mmHtml(booking: TestBooking, patient: Patient, settings: LabSettings, tests: DiagnosticTest[] = []): string {
   const resolvedTests = booking.testIds.map(id => {
-    const found = tests.find(t => t.id === id);
+    const resolved = resolveDiagnosticTestItem(id, tests);
     return {
-      id,
-      name: found?.name || `Test ${id}`,
-      price: found?.price || (booking.netPayable / Math.max(1, booking.testIds.length))
+      id: resolved.id,
+      name: resolved.name,
+      price:
+        resolved.price > 0 || resolved.isCustom
+          ? resolved.price
+          : booking.netPayable / Math.max(1, booking.testIds.length)
     };
   });
 
@@ -1379,6 +1387,26 @@ export function generateDuePaymentReceiptThermal88mmHtml(
   `;
 }
 
+function buildAppointmentTestSummary(
+  appointment: Appointment,
+  tests: DiagnosticTest[] = [],
+  packages: TestPackage[] = []
+) {
+  const appointmentTests = (appointment.selectedTestIds || []).map(id =>
+    resolveDiagnosticTestItem(id, tests)
+  );
+  const appointmentPackages = (appointment.selectedPackageIds || [])
+    .map(id => packages.find(p => p.id === id))
+    .filter((p): p is TestPackage => Boolean(p));
+  const testsTotal = appointmentTests.reduce((acc, t) => acc + (t.price || 0), 0);
+  const packagesTotal = appointmentPackages.reduce((acc, p) => acc + (p.packagePrice || 0), 0);
+  return {
+    appointmentTests,
+    appointmentPackages,
+    totalEstimatedAmount: testsTotal + packagesTotal
+  };
+}
+
 /**
  * Generates an isolated A4 Appointment Confirmation & Phlebotomy Visit Slip
  */
@@ -1389,19 +1417,11 @@ export function generateAppointmentA4Html(
   packages: TestPackage[] = []
 ): string {
   const isHome = appointment.isHomeCollection;
-
-  // Resolve tests and packages
-  const appointmentTests = (appointment.selectedTestIds || [])
-    .map(id => tests.find(t => t.id === id))
-    .filter((t): t is DiagnosticTest => Boolean(t));
-
-  const appointmentPackages = (appointment.selectedPackageIds || [])
-    .map(id => packages.find(p => p.id === id))
-    .filter((p): p is TestPackage => Boolean(p));
-
-  const testsTotal = appointmentTests.reduce((acc, t) => acc + (t.price || 0), 0);
-  const packagesTotal = appointmentPackages.reduce((acc, p) => acc + (p.packagePrice || 0), 0);
-  const totalEstimatedAmount = testsTotal + packagesTotal;
+  const { appointmentTests, appointmentPackages, totalEstimatedAmount } = buildAppointmentTestSummary(
+    appointment,
+    tests,
+    packages
+  );
 
   return `
     <div style="max-width: 800px; margin: 0 auto; padding: 24px; font-family: 'Inter', -apple-system, sans-serif; color: #0f172a; background: #ffffff;">
@@ -1539,18 +1559,11 @@ export function generateAppointmentThermal88mmHtml(
   packages: TestPackage[] = []
 ): string {
   const isHome = appointment.isHomeCollection;
-
-  const appointmentTests = (appointment.selectedTestIds || [])
-    .map(id => tests.find(t => t.id === id))
-    .filter((t): t is DiagnosticTest => Boolean(t));
-
-  const appointmentPackages = (appointment.selectedPackageIds || [])
-    .map(id => packages.find(p => p.id === id))
-    .filter((p): p is TestPackage => Boolean(p));
-
-  const testsTotal = appointmentTests.reduce((acc, t) => acc + (t.price || 0), 0);
-  const packagesTotal = appointmentPackages.reduce((acc, p) => acc + (p.packagePrice || 0), 0);
-  const totalEstimatedAmount = testsTotal + packagesTotal;
+  const { appointmentTests, appointmentPackages, totalEstimatedAmount } = buildAppointmentTestSummary(
+    appointment,
+    tests,
+    packages
+  );
 
   return `
     <div style="width: 76mm; margin: 0 auto; padding: 4px; font-family: 'Courier New', Courier, monospace; font-size: 11px; line-height: 1.3; color: #000;">

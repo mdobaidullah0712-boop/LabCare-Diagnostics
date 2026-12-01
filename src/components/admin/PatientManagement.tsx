@@ -40,13 +40,37 @@ import {
   generateDuePaymentReceiptA4Html,
   generateDuePaymentReceiptThermal88mmHtml
 } from '../../utils/printTemplates';
+import { resolveDiagnosticTestItem } from '../../utils/testUtils';
+import { ManualTestAdder } from '../common/ManualTestAdder';
+import { canAccessTab } from '../../utils/rbac';
 
 interface PatientManagementProps {
   onNavigate?: (tab: string) => void;
 }
 
 export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate }) => {
-  const { patients, addPatient, updatePatient, deletePatient, doctors, bookings, reports, settings, refreshData, tests, packages, createBooking, deleteBooking, payDueBalance, addSample, appointments, samples } = useLab();
+  const {
+    patients,
+    addPatient,
+    updatePatient,
+    deletePatient,
+    doctors,
+    bookings,
+    reports,
+    settings,
+    refreshData,
+    tests,
+    packages,
+    createBooking,
+    updateBooking,
+    deleteBooking,
+    payDueBalance,
+    addSample,
+    appointments,
+    samples,
+    currentStaffUser,
+    currentRole
+  } = useLab();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
@@ -77,6 +101,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
   // POS Billing & Payment Modal State (for red box payment option)
   const [posModalPatient, setPosModalPatient] = useState<Patient | null>(null);
   const [posSelectedTestIds, setPosSelectedTestIds] = useState<string[]>([]);
+  const [posCatalogSearchTerm, setPosCatalogSearchTerm] = useState('');
   const [posDiscountPercent, setPosDiscountPercent] = useState<number>(0);
   const [posPaidAmount, setPosPaidAmount] = useState<number>(0);
   const [posPaymentMethod, setPosPaymentMethod] = useState<PaymentMethod>('UPI');
@@ -329,19 +354,47 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
     ).slice(0, 12);
   }, [tests, testSearchTerm]);
 
+  // Live patient references kept up to date with state after payment/edit/sync
+  const liveProfilePatient = useMemo(
+    () => (profileModalPatient ? patients.find(p => p.id === profileModalPatient.id) || profileModalPatient : null),
+    [profileModalPatient, patients]
+  );
+
+  const livePosPatient = useMemo(
+    () => (posModalPatient ? patients.find(p => p.id === posModalPatient.id) || posModalPatient : null),
+    [posModalPatient, patients]
+  );
+
+  const liveDuePatient = useMemo(
+    () => (dueModalPatient ? patients.find(p => p.id === dueModalPatient.id) || dueModalPatient : null),
+    [dueModalPatient, patients]
+  );
+
+  // Search Master Catalog inside POS Billing modal
+  const searchedPosCatalogTests = useMemo(() => {
+    const q = posCatalogSearchTerm.trim().toLowerCase();
+    if (!q) return [];
+    return tests
+      .filter(
+        t =>
+          t.name.toLowerCase().includes(q) ||
+          t.code.toLowerCase().includes(q) ||
+          t.category.toLowerCase().includes(q)
+      )
+      .slice(0, 10);
+  }, [tests, posCatalogSearchTerm]);
+
   // Total price of selected tests
   const selectedTestsTotalAmount = useMemo(() => {
     return selectedTestIds.reduce((sum, id) => {
-      const t = tests.find(item => item.id === id);
-      return sum + (t?.price || 0);
+      return sum + resolveDiagnosticTestItem(id, tests).price;
     }, 0);
   }, [selectedTestIds, tests]);
 
   // POS Billing & Payment Calculations
   const posGrossTotal = useMemo(() => {
     return posSelectedTestIds.reduce((sum, id) => {
-      const t = tests.find(item => item.id === id);
-      return sum + (t ? t.price : 0);
+      return sum + resolveDiagnosticTestItem(id, tests).price;
     }, 0);
   }, [posSelectedTestIds, tests]);
 
@@ -403,19 +456,21 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
   }, []);
 
   const handleOpenPosPaymentModal = (patient: Patient) => {
-    setPosModalPatient(patient);
+    const fresh = patients.find(p => p.id === patient.id) || patient;
+    setPosModalPatient(fresh);
     setPosError('');
     setPosSuccessBooking(null);
     setPosDiscountPercent(0);
     setPosPaymentMethod('UPI');
+    setPosCatalogSearchTerm('');
 
     // Fetch tests from patient registration
-    if (patient.selectedTestIds && patient.selectedTestIds.length > 0) {
-      setPosSelectedTestIds(patient.selectedTestIds);
-    } else if (patient.selectedTestNames && patient.selectedTestNames.length > 0) {
-      const matched = patient.selectedTestNames
-        .map(name => tests.find(t => t.name.toLowerCase() === name.toLowerCase())?.id)
-        .filter((id): id is string => Boolean(id));
+    if (fresh.selectedTestIds && fresh.selectedTestIds.length > 0) {
+      setPosSelectedTestIds(fresh.selectedTestIds);
+    } else if (fresh.selectedTestNames && fresh.selectedTestNames.length > 0) {
+      const matched = fresh.selectedTestNames
+        .map(name => resolveDiagnosticTestItem(name, tests).id)
+        .filter(Boolean);
       setPosSelectedTestIds(matched);
     } else {
       setPosSelectedTestIds([]);
@@ -442,7 +497,8 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
 
   const handleProcessPosPayment = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!posModalPatient) return;
+    const targetPatient = livePosPatient || posModalPatient;
+    if (!targetPatient) return;
     setPosError('');
 
     if (posSelectedTestIds.length === 0) {
@@ -451,19 +507,30 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
     }
 
     const res = createBooking({
-      patientId: posModalPatient.id,
+      patientId: targetPatient.id,
       testIds: posSelectedTestIds,
       packageIds: [],
       discountAmount: posDiscountAmount,
       discountPercent: posDiscountPercent,
       paidAmount: Number(posPaidAmount),
       paymentMethod: posPaymentMethod,
-      referringDoctorId: posModalPatient.referringDoctorId || undefined
+      referringDoctorId: targetPatient.referringDoctorId || undefined
     });
 
     if (!res.success || !res.booking) {
       setPosError(res.error || 'Payment processing failed.');
     } else {
+      const syncedNames = posSelectedTestIds.map(id => resolveDiagnosticTestItem(id, tests).name);
+      setPosModalPatient({
+        ...targetPatient,
+        selectedTestIds: posSelectedTestIds,
+        selectedTestNames: syncedNames,
+        outstandingBalance:
+          res.booking.dueAmount > 0
+            ? (targetPatient.outstandingBalance || 0) + res.booking.dueAmount
+            : 0,
+        paymentStatus: res.booking.dueAmount > 0 ? 'UNPAID' : 'PAID'
+      });
       setPosSuccessBooking(res.booking);
     }
   };
@@ -543,7 +610,9 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
     return 'UNPAID';
   };
 
-  const handleForwardToSampleCollection = (patient: Patient) => {
+  const handleForwardToSampleCollection = (inputPatient: Patient) => {
+    const patient = patients.find(p => p.id === inputPatient.id) || inputPatient;
+
     // Check if sample already forwarded and active (not rejected)
     const sampleInfo = getPatientSampleStatus(patient);
     if (sampleInfo.hasSample && !sampleInfo.isRejected) {
@@ -552,35 +621,35 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
       return;
     }
 
-    // 1. Resolve test names from patient's registered tests (manually filled) or patient bookings
-    let testNames: string[] = [];
-    if (patient.selectedTestNames && patient.selectedTestNames.length > 0) {
-      testNames = [...patient.selectedTestNames];
-    } else if (patient.selectedTestIds && patient.selectedTestIds.length > 0) {
-      testNames = patient.selectedTestIds
-        .map(id => tests.find(t => t.id === id || t.code === id)?.name || id)
-        .filter(Boolean);
+    // 1. Resolve test names cleanly from patient registration & POS bookings (including Manual Custom tests)
+    const testNames: string[] = [];
+    const pushUniqueName = (rawName?: string) => {
+      const clean = (rawName || '').trim();
+      if (clean && !testNames.includes(clean)) {
+        testNames.push(clean);
+      }
+    };
+
+    if (patient.selectedTestIds && patient.selectedTestIds.length > 0) {
+      patient.selectedTestIds.forEach(id => pushUniqueName(resolveDiagnosticTestItem(id, tests).name));
     }
-    
-    // Also include tests from patient's bookings (invoices) if any
-    const patientBookings = bookings.filter(b => b.patientId === patient.id || (patient.refNumber && b.patientRef === patient.refNumber));
+    if (patient.selectedTestNames && patient.selectedTestNames.length > 0) {
+      patient.selectedTestNames.forEach(tName => pushUniqueName(resolveDiagnosticTestItem(tName, tests).name));
+    }
+
+    const patientBookings = bookings.filter(
+      b => b.patientId === patient.id || (patient.refNumber && b.patientRef === patient.refNumber)
+    );
     patientBookings.forEach(b => {
-      (b.testIds || []).forEach(tId => {
-        const t = tests.find(item => item.id === tId);
-        if (t && !testNames.includes(t.name)) {
-          testNames.push(t.name);
-        }
-      });
+      (b.testIds || []).forEach(tId => pushUniqueName(resolveDiagnosticTestItem(tId, tests).name));
       (b.packageIds || []).forEach(pId => {
         const p = packages.find(item => item.id === pId);
-        if (p && !testNames.includes(p.name)) {
-          testNames.push(p.name);
-        }
+        if (p) pushUniqueName(p.name);
       });
     });
 
     if (testNames.length === 0) {
-      testNames = ['Routine Diagnostic Specimen'];
+      testNames.push('Routine Diagnostic Specimen');
     }
 
     const linkedBooking = patientBookings[0];
@@ -601,14 +670,12 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
       status: 'COLLECTED'
     });
 
-    // Update pending bookings for this patient to SAMPLE_COLLECTED
-    if (patientBookings.length > 0) {
-      patientBookings.forEach(b => {
-        if (b.status === 'PENDING_SAMPLE') {
-          b.status = 'SAMPLE_COLLECTED';
-        }
-      });
-    }
+    // Update pending bookings for this patient via LabContext updater (no direct state mutation)
+    patientBookings.forEach(b => {
+      if (b.status === 'PENDING_SAMPLE') {
+        updateBooking(b.id, { status: 'SAMPLE_COLLECTED' });
+      }
+    });
 
     // 3. Automatically archive patient registration upon forwarding to Sample Tested
     updatePatient(patient.id, {
@@ -616,12 +683,20 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
       archivedAt: new Date().toISOString()
     });
 
-    // 4. Navigate to Phlebotomy & Specimen Accessioning / Sample Collection & Barcode Tracking
-    if (onNavigate) {
+    // 4. Persist confirmation banner and navigate to Phlebotomy & Specimen Accessioning
+    try {
+      sessionStorage.setItem(
+        'ldms_sample_forward_toast',
+        `Specimen ${newSample.barcode} for ${patient.name} (${patient.refNumber}) forwarded to Sample Tested & Send For Report Entry.`
+      );
+    } catch {}
+
+    const activeRole = currentStaffUser?.role || currentRole;
+    if (onNavigate && canAccessTab(activeRole, 'samples')) {
       onNavigate('samples');
     } else {
       setForwardSampleToast(`Patient ${patient.name} (${patient.refNumber}) forwarded to Sample Collection! Barcode: ${newSample.barcode}`);
-      setTimeout(() => setForwardSampleToast(null), 4000);
+      setTimeout(() => setForwardSampleToast(null), 5000);
     }
   };
 
@@ -694,7 +769,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
       (referringDoctorId ? doctors.find(d => d.id === referringDoctorId)?.name : 'Self / General OPD');
 
     const selectedTestNames = selectedTestIds
-      .map(id => tests.find(t => t.id === id)?.name || id);
+      .map(id => resolveDiagnosticTestItem(id, tests).name);
 
     if (editingPatient) {
       updatePatient(editingPatient.id, {
@@ -1986,10 +2061,9 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
 
                   {/* Selected Tests Pills */}
                   {selectedTestIds.length > 0 ? (
-                    <div className="flex flex-wrap gap-2 p-2.5 bg-slate-50 border border-slate-200 rounded-xl">
+                    <div className="flex flex-wrap gap-2 p-2.5 bg-slate-50 border border-slate-200 rounded-xl mb-2.5">
                       {selectedTestIds.map(id => {
-                        const t = tests.find(item => item.id === id);
-                        if (!t) return null;
+                        const t = resolveDiagnosticTestItem(id, tests);
                         return (
                           <span
                             key={id}
@@ -2011,10 +2085,17 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
                       })}
                     </div>
                   ) : (
-                    <div className="text-[11px] text-slate-400 italic bg-slate-50 p-2.5 rounded-xl text-center border border-dashed border-slate-200">
-                      No diagnostic tests selected yet. Search above or pick from dropdown to attach tests from Master Catalog.
+                    <div className="text-[11px] text-slate-400 italic bg-slate-50 p-2.5 rounded-xl text-center border border-dashed border-slate-200 mb-2.5">
+                      No diagnostic tests selected yet. Search above, pick from dropdown, or add manually below.
                     </div>
                   )}
+
+                  {/* Manual Custom Test Adder */}
+                  <ManualTestAdder
+                    accentColor="blue"
+                    onAddCustomTest={(customId) => setSelectedTestIds(prev => [...prev, customId])}
+                    placeholder="Manual Test Name (admin custom add)..."
+                  />
                 </div>
               </div>
 
@@ -2039,7 +2120,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
       )}
 
       {/* Patient Profile & Visit History Modal */}
-      {profileModalPatient && (
+      {liveProfilePatient && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full p-6 sm:p-8 relative border border-slate-100 my-8">
             <button
@@ -2055,57 +2136,59 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
                   Patient Profile & EHR
                 </span>
                 <h3 className="text-xl font-bold text-slate-900 mt-1">
-                  {profileModalPatient.name}
+                  {liveProfilePatient.name}
                 </h3>
                 <p className="text-xs text-slate-500 font-mono">
-                  Ref: <strong className="text-blue-700">{profileModalPatient.refNumber}</strong> • Registered on {new Date(profileModalPatient.registrationDate).toLocaleDateString()}
+                  Ref: <strong className="text-blue-700">{liveProfilePatient.refNumber}</strong> • Registered on {new Date(liveProfilePatient.registrationDate).toLocaleDateString()}
                 </p>
               </div>
-              <BarcodeGenerator value={profileModalPatient.refNumber} width={130} height={32} />
+              <BarcodeGenerator value={liveProfilePatient.refNumber} width={130} height={32} />
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs mb-6 bg-slate-50 p-4 rounded-xl border border-slate-200">
               <div>
                 <span className="text-slate-400 text-[10px] block">Age / Gender</span>
-                <strong className="text-slate-800">{profileModalPatient.age} Yrs / {profileModalPatient.gender}</strong>
+                <strong className="text-slate-800">{liveProfilePatient.age} Yrs / {liveProfilePatient.gender}</strong>
               </div>
               <div>
                 <span className="text-slate-400 text-[10px] block">Parents / Spouse</span>
-                <strong className="text-slate-800">{profileModalPatient.parentOrSpouseName || 'N/A'}</strong>
+                <strong className="text-slate-800">{liveProfilePatient.parentOrSpouseName || 'N/A'}</strong>
               </div>
               <div>
                 <span className="text-slate-400 text-[10px] block">Mobile</span>
-                <strong className="text-slate-800 font-mono">+91 {profileModalPatient.mobile}</strong>
+                <strong className="text-slate-800 font-mono">+91 {liveProfilePatient.mobile}</strong>
               </div>
               <div>
                 <span className="text-slate-400 text-[10px] block">Blood Group</span>
-                <strong className="text-slate-800">{profileModalPatient.bloodGroup || 'N/A'}</strong>
+                <strong className="text-slate-800">{liveProfilePatient.bloodGroup || 'N/A'}</strong>
               </div>
               <div>
                 <span className="text-slate-400 text-[10px] block">City / Pincode</span>
-                <span className="text-slate-700">{profileModalPatient.city || 'N/A'} - {profileModalPatient.pincode || ''}</span>
+                <span className="text-slate-700">{liveProfilePatient.city || 'N/A'} - {liveProfilePatient.pincode || ''}</span>
               </div>
               <div className="sm:col-span-2">
                 <span className="text-slate-400 text-[10px] block">Referring Doctor</span>
-                <span className="text-slate-700 font-medium">{profileModalPatient.referringDoctorName || 'Self / General OPD'}</span>
+                <span className="text-slate-700 font-medium">{liveProfilePatient.referringDoctorName || 'Self / General OPD'}</span>
               </div>
               <div>
                 <span className="text-slate-400 text-[10px] block">Outstanding Balance</span>
-                <span className="font-bold text-red-600 font-mono">₹{profileModalPatient.outstandingBalance}</span>
+                <span className={`font-bold font-mono ${liveProfilePatient.outstandingBalance > 0 ? 'text-red-600' : 'text-emerald-600'}`}>
+                  ₹{liveProfilePatient.outstandingBalance}
+                </span>
               </div>
             </div>
 
-            {profileModalPatient.specialInstructions && (
+            {liveProfilePatient.specialInstructions && (
               <div className="mb-4 p-3 bg-teal-50 border border-teal-200 rounded-xl text-xs">
                 <span className="font-semibold text-teal-900 block mb-0.5">Specific Tests & Special Instructions</span>
-                <p className="text-teal-800">{profileModalPatient.specialInstructions}</p>
+                <p className="text-teal-800">{liveProfilePatient.specialInstructions}</p>
               </div>
             )}
 
-            {profileModalPatient.medicalHistory && (
+            {liveProfilePatient.medicalHistory && (
               <div className="mb-6 p-3 bg-blue-50/60 border border-blue-200 rounded-xl text-xs">
                 <span className="font-semibold text-blue-900 block mb-0.5">Medical History & Chronic Conditions</span>
-                <p className="text-slate-700">{profileModalPatient.medicalHistory}</p>
+                <p className="text-slate-700">{liveProfilePatient.medicalHistory}</p>
               </div>
             )}
 
@@ -2118,14 +2201,19 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
 
               <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden text-xs">
                 {bookings
-                  .filter(b => (b.patientId === profileModalPatient.id || b.patientRef === profileModalPatient.refNumber) && !['INV-2026-09046', 'INV-2026-09059', 'INV-2026-09058', 'INV-2026-09060'].includes(b.invoiceNumber))
+                  .filter(b => (b.patientId === liveProfilePatient.id || b.patientRef === liveProfilePatient.refNumber) && !['INV-2026-09046', 'INV-2026-09059', 'INV-2026-09058', 'INV-2026-09060'].includes(b.invoiceNumber))
                   .map((b) => (
                     <div key={b.id} className="p-3 flex items-center justify-between hover:bg-slate-50">
                       <div>
                         <span className="font-mono font-bold text-slate-800 block">{b.invoiceNumber}</span>
-                        <span className="text-[11px] text-slate-500">
+                        <span className="text-[11px] text-slate-500 block">
                           Date: {new Date(b.bookingDate).toLocaleDateString()} • Billed: ₹{b.netPayable} (Paid: ₹{b.paidAmount})
                         </span>
+                        {b.testIds && b.testIds.length > 0 && (
+                          <span className="text-[10px] text-blue-700 block mt-0.5">
+                            Tests: {b.testIds.map(tid => resolveDiagnosticTestItem(tid, tests).name).join(', ')}
+                          </span>
+                        )}
                       </div>
                       <div className="flex items-center gap-2">
                         <span className="text-[11px] px-2 py-0.5 rounded font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
@@ -2148,7 +2236,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
                       </div>
                     </div>
                   ))}
-                {bookings.filter(b => (b.patientId === profileModalPatient.id || b.patientRef === profileModalPatient.refNumber) && !['INV-2026-09046', 'INV-2026-09059', 'INV-2026-09058', 'INV-2026-09060'].includes(b.invoiceNumber)).length === 0 && (
+                {bookings.filter(b => (b.patientId === liveProfilePatient.id || b.patientRef === liveProfilePatient.refNumber) && !['INV-2026-09046', 'INV-2026-09059', 'INV-2026-09058', 'INV-2026-09060'].includes(b.invoiceNumber)).length === 0 && (
                   <div className="p-3 text-center text-slate-400 text-xs">No active test encounters recorded.</div>
                 )}
               </div>
@@ -2158,7 +2246,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => printIsolatedContent(generatePatientA4Html(profileModalPatient, settings, bookings, tests, packages), { title: `${profileModalPatient.name} - Patient Registration Card` })}
+                  onClick={() => printIsolatedContent(generatePatientA4Html(liveProfilePatient, settings, bookings, tests, packages), { title: `${liveProfilePatient.name} - Patient Registration Card` })}
                   className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-xs flex items-center gap-1.5 transition"
                   title="Print Standard A4 Patient Registration Slip & Clinical EHR (Only this area)"
                 >
@@ -2167,7 +2255,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
                 </button>
                 <button
                   type="button"
-                  onClick={() => printIsolatedContent(generatePatientThermal88mmHtml(profileModalPatient, settings, bookings, tests, packages), { isThermal: true, title: `${profileModalPatient.refNumber} - Thermal Slip` })}
+                  onClick={() => printIsolatedContent(generatePatientThermal88mmHtml(liveProfilePatient, settings, bookings, tests, packages), { isThermal: true, title: `${liveProfilePatient.refNumber} - Thermal Slip` })}
                   className="px-3.5 py-2 bg-slate-800 hover:bg-slate-900 text-teal-300 rounded-xl text-xs font-semibold shadow-xs flex items-center gap-1.5 transition font-mono border border-slate-700"
                   title="Print Compact 88mm Thermal POS Slip (Only this area)"
                 >
@@ -2175,7 +2263,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
                   <span>88mm Thermal Print</span>
                 </button>
                 {(() => {
-                  const sampleInfo = profileModalPatient ? getPatientSampleStatus(profileModalPatient) : null;
+                  const sampleInfo = getPatientSampleStatus(liveProfilePatient);
                   const isBlocked = sampleInfo?.hasSample && !sampleInfo?.isRejected;
 
                   if (isBlocked) {
@@ -2201,7 +2289,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
                     <button
                       type="button"
                       onClick={() => {
-                        handleForwardToSampleCollection(profileModalPatient);
+                        handleForwardToSampleCollection(liveProfilePatient);
                         setProfileModalPatient(null);
                       }}
                       className={`px-3.5 py-2 rounded-xl text-xs font-semibold shadow-xs flex items-center gap-1.5 transition cursor-pointer ${
@@ -2235,7 +2323,13 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
       )}
 
       {/* POS Billing & Payment Desk Modal (Triggered by red box button in Patient table) */}
-      {posModalPatient && (
+      {livePosPatient && (() => {
+        const bookingsForPrint =
+          posSuccessBooking && !bookings.some(b => b.id === posSuccessBooking.id)
+            ? [posSuccessBooking, ...bookings]
+            : bookings;
+
+        return (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full p-6 sm:p-7 relative border border-slate-100 my-8 max-h-[92vh] overflow-y-auto">
             <button
@@ -2279,7 +2373,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2">
                   <button
                     type="button"
-                    onClick={() => printIsolatedContent(generateInvoiceA4Html(posSuccessBooking, posModalPatient, settings, tests), { title: `${posSuccessBooking.invoiceNumber} - Tax Invoice` })}
+                    onClick={() => printIsolatedContent(generateInvoiceA4Html(posSuccessBooking, livePosPatient, settings, tests), { title: `${posSuccessBooking.invoiceNumber} - Tax Invoice` })}
                     className="p-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-semibold text-xs shadow-xs flex items-center justify-center gap-1.5 transition"
                   >
                     <Printer className="w-4 h-4" />
@@ -2288,7 +2382,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
 
                   <button
                     type="button"
-                    onClick={() => printIsolatedContent(generateInvoiceThermal88mmHtml(posSuccessBooking, posModalPatient, settings, tests), { isThermal: true, title: `${posSuccessBooking.invoiceNumber} - Thermal Slip` })}
+                    onClick={() => printIsolatedContent(generateInvoiceThermal88mmHtml(posSuccessBooking, livePosPatient, settings, tests), { isThermal: true, title: `${posSuccessBooking.invoiceNumber} - Thermal Slip` })}
                     className="p-3 bg-slate-800 hover:bg-slate-900 text-teal-300 rounded-xl font-semibold text-xs shadow-xs flex items-center justify-center gap-1.5 transition font-mono border border-slate-700"
                   >
                     <Printer className="w-4 h-4 text-teal-400" />
@@ -2297,7 +2391,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
 
                   <button
                     type="button"
-                    onClick={() => printIsolatedContent(generatePatientA4Html(posModalPatient, settings, bookings, tests, packages), { title: `${posModalPatient.name} - Patient Record` })}
+                    onClick={() => printIsolatedContent(generatePatientA4Html(livePosPatient, settings, bookingsForPrint, tests, packages), { title: `${livePosPatient.name} - Patient Record` })}
                     className="p-3 bg-purple-600 hover:bg-purple-700 text-white rounded-xl font-semibold text-xs shadow-xs flex items-center justify-center gap-1.5 transition"
                   >
                     <Printer className="w-4 h-4" />
@@ -2324,26 +2418,26 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
                 <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                   <div>
                     <span className="text-[10px] font-bold text-slate-400 uppercase block">Patient Name</span>
-                    <strong className="text-slate-900 text-sm block">{posModalPatient.name}</strong>
-                    {posModalPatient.parentOrSpouseName && (
-                      <span className="text-[10px] text-blue-700 block font-medium">Rel: {posModalPatient.parentOrSpouseName}</span>
+                    <strong className="text-slate-900 text-sm block">{livePosPatient.name}</strong>
+                    {livePosPatient.parentOrSpouseName && (
+                      <span className="text-[10px] text-blue-700 block font-medium">Rel: {livePosPatient.parentOrSpouseName}</span>
                     )}
                   </div>
                   <div>
                     <span className="text-[10px] font-bold text-slate-400 uppercase block">Ref / UHID</span>
-                    <span className="font-mono font-bold text-blue-700 block">{posModalPatient.refNumber}</span>
-                    <span className="text-[10px] text-slate-400 font-mono">{posModalPatient.id}</span>
+                    <span className="font-mono font-bold text-blue-700 block">{livePosPatient.refNumber}</span>
+                    <span className="text-[10px] text-slate-400 font-mono">{livePosPatient.id}</span>
                   </div>
                   <div>
                     <span className="text-[10px] font-bold text-slate-400 uppercase block">Mobile & Age/Sex</span>
-                    <span className="font-mono font-semibold text-slate-800 block">+91 {posModalPatient.mobile}</span>
-                    <span className="text-[10px] text-slate-600">{posModalPatient.age} Yrs / {posModalPatient.gender}</span>
+                    <span className="font-mono font-semibold text-slate-800 block">+91 {livePosPatient.mobile}</span>
+                    <span className="text-[10px] text-slate-600">{livePosPatient.age} Yrs / {livePosPatient.gender}</span>
                   </div>
                   <div>
                     <span className="text-[10px] font-bold text-slate-400 uppercase block">Referring Doctor</span>
-                    <strong className="text-blue-900 block font-semibold">{posModalPatient.referringDoctorName || 'Self / General OPD'}</strong>
-                    {posModalPatient.outstandingBalance > 0 ? (
-                      <span className="text-[10px] font-bold text-red-600 bg-red-50 px-1 py-0.5 rounded">Due: ₹{posModalPatient.outstandingBalance}</span>
+                    <strong className="text-blue-900 block font-semibold">{livePosPatient.referringDoctorName || 'Self / General OPD'}</strong>
+                    {livePosPatient.outstandingBalance > 0 ? (
+                      <span className="text-[10px] font-bold text-red-600 bg-red-50 px-1 py-0.5 rounded">Due: ₹{livePosPatient.outstandingBalance}</span>
                     ) : (
                       <span className="text-[10px] text-emerald-700 font-semibold">Balance: Clear</span>
                     )}
@@ -2358,15 +2452,15 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
                   </div>
                 )}
 
-                {/* Prescribed Diagnostic Tests (Fetched from Registration) */}
+                {/* Prescribed Diagnostic Tests (Fetched from Registration + Search + Manual Admin Add) */}
                 <div className="border border-slate-200 rounded-xl p-3.5 bg-white space-y-2.5">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
                       <span className="font-bold text-slate-900 block">
                         Prescribed Diagnostic Investigations (Master Catalog)
                       </span>
                       <span className="text-[10px] text-slate-500">
-                        Fetched from patient registration form
+                        Fetched from patient registration form — search catalog or add tests manually below
                       </span>
                     </div>
 
@@ -2381,7 +2475,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
                       defaultValue=""
                       className="px-2.5 py-1.5 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-900 rounded-lg text-xs font-semibold outline-none transition cursor-pointer"
                     >
-                      <option value="" disabled>+ Add Extra Test</option>
+                      <option value="" disabled>+ Add Catalog Test</option>
                       {tests.map(t => (
                         <option key={t.id} value={t.id} disabled={posSelectedTestIds.includes(t.id)}>
                           [{t.code}] {t.name} (₹{t.price})
@@ -2390,15 +2484,74 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
                     </select>
                   </div>
 
+                  {/* Quick Search Catalog Bar */}
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={posCatalogSearchTerm}
+                      onChange={(e) => setPosCatalogSearchTerm(e.target.value)}
+                      placeholder="Search Master Catalog tests to add (by name, code, or category)..."
+                      className="w-full pl-8 pr-8 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:bg-white focus:border-blue-600 outline-none"
+                    />
+                    {posCatalogSearchTerm && (
+                      <button
+                        type="button"
+                        onClick={() => setPosCatalogSearchTerm('')}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-600 rounded transition cursor-pointer"
+                        title="Clear search"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {posCatalogSearchTerm.trim().length > 0 && (
+                    <div className="bg-white border border-slate-200 rounded-lg shadow-md max-h-40 overflow-y-auto divide-y divide-slate-100">
+                      {searchedPosCatalogTests.length === 0 ? (
+                        <div className="p-2.5 text-center text-slate-400 text-[11px]">
+                          No catalog tests matching &quot;{posCatalogSearchTerm}&quot;. Add manually below.
+                        </div>
+                      ) : (
+                        searchedPosCatalogTests.map(t => {
+                          const isAdded = posSelectedTestIds.includes(t.id);
+                          return (
+                            <div
+                              key={t.id}
+                              onClick={() => {
+                                if (!isAdded) {
+                                  setPosSelectedTestIds(prev => [...prev, t.id]);
+                                }
+                              }}
+                              className={`p-2 flex items-center justify-between cursor-pointer transition text-xs ${
+                                isAdded ? 'bg-emerald-50 text-emerald-900' : 'hover:bg-blue-50/70'
+                              }`}
+                            >
+                              <div>
+                                <span className="font-mono font-bold text-blue-700 mr-1.5">[{t.code}]</span>
+                                <span className="font-medium">{t.name}</span>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono font-bold">₹{t.price}</span>
+                                <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${isAdded ? 'bg-emerald-600 text-white' : 'bg-blue-100 text-blue-800'}`}>
+                                  {isAdded ? 'Added ✓' : '+ Add'}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+
                   {posSelectedTestIds.length === 0 ? (
                     <div className="p-4 bg-slate-50 border border-dashed border-slate-200 rounded-lg text-center text-slate-500 text-xs">
-                      No tests selected. Choose from "+ Add Extra Test" dropdown above.
+                      No tests selected. Pick from catalog above or add manually below.
                     </div>
                   ) : (
                     <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg max-h-44 overflow-y-auto">
                       {posSelectedTestIds.map(tId => {
-                        const t = tests.find(item => item.id === tId);
-                        if (!t) return null;
+                        const t = resolveDiagnosticTestItem(tId, tests);
                         return (
                           <div key={t.id} className="p-2.5 flex items-center justify-between hover:bg-slate-50/70">
                             <div>
@@ -2421,6 +2574,13 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
                       })}
                     </div>
                   )}
+
+                  {/* Admin Manual Test Adder inside POS */}
+                  <ManualTestAdder
+                    accentColor="emerald"
+                    onAddCustomTest={(customId) => setPosSelectedTestIds(prev => [...prev, customId])}
+                    placeholder="Manual Test Name (admin custom add)..."
+                  />
                 </div>
 
                 {/* Billing & Payment Calculations */}
@@ -2514,7 +2674,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
                     <button
                       type="button"
                       onClick={() => {
-                        sessionStorage.setItem('ldms_pos_selected_patient_id', posModalPatient.id);
+                        sessionStorage.setItem('ldms_pos_selected_patient_id', livePosPatient.id);
                         setPosModalPatient(null);
                         onNavigate('booking');
                       }}
@@ -2535,7 +2695,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
 
                     <button
                       type="submit"
-                      disabled={posGrossTotal === 0}
+                      disabled={posSelectedTestIds.length === 0}
                       className="flex-1 sm:flex-none px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white rounded-xl font-bold shadow-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <CheckCircle className="w-4 h-4" />
@@ -2548,10 +2708,11 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
 
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Due Balance Payment & Settlement Modal */}
-      {dueModalPatient && (
+      {liveDuePatient && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-2xl w-full max-w-lg shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
             {/* Header */}
@@ -2563,7 +2724,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
                 <div>
                   <h3 className="font-bold text-sm">Pay Outstanding Due Balance</h3>
                   <p className="text-[11px] text-red-100">
-                    Settle pending payment for {dueModalPatient.name} ({dueModalPatient.refNumber})
+                    Settle pending payment for {liveDuePatient.name} ({liveDuePatient.refNumber})
                   </p>
                 </div>
               </div>
@@ -2591,7 +2752,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-left space-y-2 text-xs">
                   <div className="flex justify-between">
                     <span className="text-slate-500">Patient:</span>
-                    <span className="font-bold text-slate-800">{dueModalPatient.name}</span>
+                    <span className="font-bold text-slate-800">{liveDuePatient.name}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-slate-500">Receipt Number:</span>
@@ -2617,7 +2778,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
                   <button
                     type="button"
                     onClick={() => printIsolatedContent(generateDuePaymentReceiptA4Html({
-                      patient: dueModalPatient,
+                      patient: liveDuePatient,
                       receiptNumber: dueSuccessData.receiptNumber,
                       amountPaid: dueSuccessData.amountPaid,
                       paymentMethod: dueSuccessData.paymentMethod,
@@ -2633,7 +2794,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
                   <button
                     type="button"
                     onClick={() => printIsolatedContent(generateDuePaymentReceiptThermal88mmHtml({
-                      patient: dueModalPatient,
+                      patient: liveDuePatient,
                       receiptNumber: dueSuccessData.receiptNumber,
                       amountPaid: dueSuccessData.amountPaid,
                       paymentMethod: dueSuccessData.paymentMethod,
@@ -2661,12 +2822,12 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
                 <div className="p-3 bg-red-50/70 border border-red-200 rounded-xl flex items-center justify-between">
                   <div>
                     <span className="text-[10px] text-red-600 font-bold uppercase tracking-wider block">Patient</span>
-                    <strong className="text-slate-900 text-sm block">{dueModalPatient.name}</strong>
-                    <span className="text-[11px] text-slate-500">{dueModalPatient.refNumber} • +91 {dueModalPatient.mobile}</span>
+                    <strong className="text-slate-900 text-sm block">{liveDuePatient.name}</strong>
+                    <span className="text-[11px] text-slate-500">{liveDuePatient.refNumber} • +91 {liveDuePatient.mobile}</span>
                   </div>
                   <div className="text-right">
                     <span className="text-[10px] text-slate-500 uppercase font-bold block">Current Due</span>
-                    <span className="font-mono font-bold text-red-600 text-base">₹{dueModalPatient.outstandingBalance.toFixed(2)}</span>
+                    <span className="font-mono font-bold text-red-600 text-base">₹{liveDuePatient.outstandingBalance.toFixed(2)}</span>
                   </div>
                 </div>
 
@@ -2686,7 +2847,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
                       <input
                         type="number"
                         min={1}
-                        max={dueModalPatient.outstandingBalance}
+                        max={liveDuePatient.outstandingBalance}
                         value={dueAmountToPay}
                         onChange={(e) => setDueAmountToPay(Number(e.target.value))}
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-mono font-bold text-slate-900 focus:bg-white focus:border-red-600 outline-none text-sm"
@@ -2694,10 +2855,10 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
                       />
                       <button
                         type="button"
-                        onClick={() => setDueAmountToPay(dueModalPatient.outstandingBalance)}
+                        onClick={() => setDueAmountToPay(liveDuePatient.outstandingBalance)}
                         className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-red-600 font-bold hover:underline"
                       >
-                        Full Due (₹{dueModalPatient.outstandingBalance})
+                        Full Due (₹{liveDuePatient.outstandingBalance})
                       </button>
                     </div>
                   </div>
@@ -2735,7 +2896,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
                   <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between font-mono">
                     <span className="text-slate-600">Remaining Due After Payment:</span>
                     <strong className="text-slate-900 text-sm">
-                      ₹{Math.max(0, dueModalPatient.outstandingBalance - dueAmountToPay).toFixed(2)}
+                      ₹{Math.max(0, liveDuePatient.outstandingBalance - dueAmountToPay).toFixed(2)}
                     </strong>
                   </div>
                 </div>

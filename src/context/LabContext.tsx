@@ -71,6 +71,7 @@ import {
   isDummySample,
   isDummyReport
 } from '../utils/idUtils';
+import { resolveDiagnosticTestItem } from '../utils/testUtils';
 
 export const EXCLUDED_INVOICE_NUMBERS = ['INV-2026-09046', 'INV-2026-09059', 'INV-2026-09058', 'INV-2026-09060'];
 export const EXCLUDED_REPORT_IDS = ['RPT-2026-9041', 'RPT-2026-4815'];
@@ -716,7 +717,11 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       paymentStatus: 'UNPAID'
     };
 
-    setPatients(prev => [newPatient, ...prev]);
+    setPatients(prev => {
+      const updated = [newPatient, ...prev];
+      localStorage.setItem('ldms_patients', JSON.stringify(updated));
+      return updated;
+    });
 
     // Send notification
     const newNotif: NotificationItem = {
@@ -734,7 +739,11 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updatePatient = (id: string, data: Partial<Patient>) => {
-    setPatients(prev => prev.map(p => p.id === id ? { ...p, ...data } : p));
+    setPatients(prev => {
+      const updated = prev.map(p => p.id === id ? { ...p, ...data } : p);
+      localStorage.setItem('ldms_patients', JSON.stringify(updated));
+      return updated;
+    });
   };
 
   const deletePatient = (id: string) => {
@@ -839,15 +848,15 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const patient = patients.find(p => p.id === bookingData.patientId);
     if (!patient) return { success: false, error: 'Patient not found' };
 
-    // Calculate total amount
+    // Calculate total amount (supporting both Master Catalog & Manual Custom tests)
     let subtotal = 0;
     const allSelectedTestNames: string[] = [];
 
     bookingData.testIds.forEach(tId => {
-      const t = tests.find(item => item.id === tId);
-      if (t) {
-        subtotal += t.price;
-        allSelectedTestNames.push(t.name);
+      const resolved = resolveDiagnosticTestItem(tId, tests);
+      subtotal += resolved.price;
+      if (!allSelectedTestNames.includes(resolved.name)) {
+        allSelectedTestNames.push(resolved.name);
       }
     });
 
@@ -855,7 +864,9 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const p = packages.find(item => item.id === pId);
       if (p) {
         subtotal += p.packagePrice;
-        allSelectedTestNames.push(p.name);
+        if (!allSelectedTestNames.includes(p.name)) {
+          allSelectedTestNames.push(p.name);
+        }
       }
     });
 
@@ -870,8 +881,6 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const bookingNum = maxBookingNum + 1;
     const bookingId = `BKG-${bookingNum}`;
     const invoiceNum = `INV-2026-0${bookingNum}`;
-    const reportNum = generateUniqueReportNumber(reports);
-    const barcodeVal = `SMP-${882190 + bookings.length}`;
 
     const referringDoc = doctors.find(d => d.id === bookingData.referringDoctorId);
 
@@ -899,21 +908,32 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       status: 'PENDING_SAMPLE'
     };
 
-    // Update patient outstanding balance and payment status
+    // Sync updated tests, outstanding balance, and payment status back onto patient record
+    const syncedTestIds = bookingData.testIds.length > 0 ? bookingData.testIds : (patient.selectedTestIds || []);
+    const syncedTestNames = allSelectedTestNames.length > 0 ? allSelectedTestNames : (patient.selectedTestNames || []);
+
     if (dueAmount > 0) {
       updatePatient(patient.id, { 
+        selectedTestIds: syncedTestIds,
+        selectedTestNames: syncedTestNames,
         outstandingBalance: (patient.outstandingBalance || 0) + dueAmount,
         paymentStatus: 'UNPAID'
       });
     } else {
       updatePatient(patient.id, { 
+        selectedTestIds: syncedTestIds,
+        selectedTestNames: syncedTestNames,
         outstandingBalance: 0,
         paymentStatus: 'PAID'
       });
     }
 
-    // Invoice completed - only add to bookings. Do NOT send to Phlebotomy until manually forwarded from Patient Management
-    setBookings(prev => [newBooking, ...prev]);
+    // Invoice completed - only add to bookings & persist immediately to localStorage
+    setBookings(prev => {
+      const updated = [newBooking, ...prev];
+      localStorage.setItem('ldms_bookings', JSON.stringify(updated));
+      return updated;
+    });
 
     // Send in-app notification
     const newNotif: NotificationItem = {
@@ -1028,19 +1048,23 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateSampleStatus = (sampleId: string, status: SampleStatus, reason?: string) => {
-    setSamples(prev => prev.map(s => {
-      if (s.id === sampleId) {
-        return {
-          ...s,
-          status,
-          rejectionReason: reason || s.rejectionReason,
-          acceptedAt: status === 'ACCEPTED' ? new Date().toISOString() : s.acceptedAt,
-          testedAt: status === 'PROCESSING' ? (s.testedAt || new Date().toISOString()) : s.testedAt,
-          isTestedArchived: status === 'PROCESSING' ? true : s.isTestedArchived
-        };
-      }
-      return s;
-    }));
+    setSamples(prev => {
+      const updated = prev.map(s => {
+        if (s.id === sampleId) {
+          return {
+            ...s,
+            status,
+            rejectionReason: reason || s.rejectionReason,
+            acceptedAt: status === 'ACCEPTED' ? new Date().toISOString() : s.acceptedAt,
+            testedAt: status === 'PROCESSING' ? (s.testedAt || new Date().toISOString()) : s.testedAt,
+            isTestedArchived: status === 'PROCESSING' ? true : s.isTestedArchived
+          };
+        }
+        return s;
+      });
+      localStorage.setItem('ldms_samples', JSON.stringify(updated));
+      return updated;
+    });
 
     // Find target sample
     const targetSample = samples.find(s => s.id === sampleId);
@@ -1211,7 +1235,11 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       collectionTime: sampleData.collectionTime || new Date().toISOString()
     };
 
-    setSamples(prev => [newSample, ...prev]);
+    setSamples(prev => {
+      const updated = [newSample, ...prev];
+      localStorage.setItem('ldms_samples', JSON.stringify(updated));
+      return updated;
+    });
 
     // Send in-app notification
     const notif: NotificationItem = {
@@ -1229,7 +1257,11 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateSample = (id: string, data: Partial<DiagnosticSample>) => {
-    setSamples(prev => prev.map(s => s.id === id ? { ...s, ...data } : s));
+    setSamples(prev => {
+      const updated = prev.map(s => s.id === id ? { ...s, ...data } : s);
+      localStorage.setItem('ldms_samples', JSON.stringify(updated));
+      return updated;
+    });
   };
 
   const deleteSample = (id: string) => {
@@ -1939,6 +1971,32 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const pullFromSupabase = async (): Promise<SupabaseSyncStatus> => {
     setSupabaseStatus(prev => ({ ...prev, state: 'SYNCING', errorMessage: undefined }));
+
+    // Flush any unsynced local mutations before pulling so Refresh never drops recent bookings/samples
+    if (supabaseReadyRef.current) {
+      const localSnapshot = latestDataRef.current;
+      const isDirty =
+        JSON.stringify(localSnapshot.patients) !== syncedJsonRef.current.patients ||
+        JSON.stringify(localSnapshot.appointments) !== syncedJsonRef.current.appointments ||
+        JSON.stringify(localSnapshot.bookings) !== syncedJsonRef.current.bookings ||
+        JSON.stringify(localSnapshot.samples) !== syncedJsonRef.current.samples ||
+        JSON.stringify(localSnapshot.reports) !== syncedJsonRef.current.reports ||
+        JSON.stringify(localSnapshot.dispatchedSms) !== syncedJsonRef.current.dispatched_sms;
+      if (isDirty) {
+        const flushed = await pushAllPatientDomainDataToSupabase(localSnapshot);
+        if (flushed.state === 'CONNECTED') {
+          syncedJsonRef.current = {
+            patients: JSON.stringify(localSnapshot.patients),
+            appointments: JSON.stringify(localSnapshot.appointments),
+            bookings: JSON.stringify(localSnapshot.bookings),
+            samples: JSON.stringify(localSnapshot.samples),
+            reports: JSON.stringify(localSnapshot.reports),
+            dispatched_sms: JSON.stringify(localSnapshot.dispatchedSms)
+          };
+        }
+      }
+    }
+
     const res = await fetchAllPatientDomainData();
     if (res.status.state !== 'CONNECTED') {
       setSupabaseStatus(res.status);
