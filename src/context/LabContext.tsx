@@ -1,0 +1,2386 @@
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import {
+  Patient,
+  Doctor,
+  DiagnosticTest,
+  TestPackage,
+  Appointment,
+  TestBooking,
+  DiagnosticSample,
+  DiagnosticReport,
+  InventoryItem,
+  Equipment,
+  ExpenseRecord,
+  StaffMember,
+  NotificationItem,
+  LabSettings,
+  UserRole,
+  ReportStatus,
+  SampleStatus,
+  TestResultGroup,
+  ActiveOtpSession,
+  DispatchedSms,
+  SmsGatewaySettings,
+  BulkSalaryDisbursementVoucher,
+  Gender
+} from '../types';
+import {
+  INITIAL_PATIENTS,
+  INITIAL_DOCTORS,
+  INITIAL_TESTS,
+  INITIAL_PACKAGES,
+  INITIAL_BOOKINGS,
+  INITIAL_SAMPLES,
+  INITIAL_REPORTS,
+  INITIAL_APPOINTMENTS,
+  INITIAL_INVENTORY,
+  INITIAL_EQUIPMENT,
+  INITIAL_EXPENSES,
+  INITIAL_STAFF,
+  INITIAL_NOTIFICATIONS,
+  INITIAL_LAB_SETTINGS,
+  INITIAL_DISPATCHED_SMS,
+  INITIAL_SMS_GATEWAY_SETTINGS,
+  INITIAL_BULK_SALARY_VOUCHERS,
+  DEFAULT_STAFF_SIGNATURES
+} from '../data/mockData';
+import { generateCryptographicOtp, dispatchOtpSms, sendDirectSms } from '../services/smsService';
+import {
+  SupabaseSyncStatus,
+  SupabaseTableName,
+  fetchAllPatientDomainData,
+  pushAllPatientDomainDataToSupabase,
+  upsertRecordsToSupabase,
+  deleteRecordFromSupabase,
+  mapPatientToRow,
+  mapAppointmentToRow,
+  mapBookingToRow,
+  mapSampleToRow,
+  mapReportToRow,
+  mapSmsToRow
+} from '../services/supabaseSyncService';
+import { SUPABASE_PROJECT_ID, SUPABASE_URL } from '../lib/supabaseClient';
+import {
+  generateUniquePatientCredentials,
+  generateUniqueReportNumber,
+  generateUniqueAppointmentId,
+  sanitizeAndMigrateSerialData,
+  isDummyPatient,
+  isDummyAppointment,
+  isDummyBooking,
+  isDummySample,
+  isDummyReport
+} from '../utils/idUtils';
+
+export const EXCLUDED_INVOICE_NUMBERS = ['INV-2026-09046', 'INV-2026-09059', 'INV-2026-09058', 'INV-2026-09060'];
+export const EXCLUDED_REPORT_IDS = ['RPT-2026-9041', 'RPT-2026-4815'];
+
+interface LabContextType {
+  // Current user & role
+  currentRole: UserRole;
+  setCurrentRole: (role: UserRole) => void;
+  currentStaffUser: StaffMember | null;
+  loginStaffUser: (emailOrMobile: string, password: string) => { success: boolean; staff?: StaffMember; error?: string };
+  logoutStaffUser: () => void;
+  switchStaffUser: (staffId: string) => void;
+  refreshData: () => void;
+
+  // Master State
+  patients: Patient[];
+  doctors: Doctor[];
+  tests: DiagnosticTest[];
+  packages: TestPackage[];
+  bookings: TestBooking[];
+  samples: DiagnosticSample[];
+  reports: DiagnosticReport[];
+  appointments: Appointment[];
+  inventory: InventoryItem[];
+  equipment: Equipment[];
+  expenses: ExpenseRecord[];
+  staff: StaffMember[];
+  notifications: NotificationItem[];
+  settings: LabSettings;
+
+  // Patient Actions
+  addPatient: (patient: Omit<Patient, 'id' | 'refNumber' | 'registrationDate'>) => { success: boolean; patient?: Patient; error?: string };
+  updatePatient: (id: string, data: Partial<Patient>) => void;
+  deletePatient: (id: string) => void;
+
+  // Appointments
+  addAppointment: (apt: Omit<Appointment, 'id' | 'createdAt'>) => Appointment;
+  updateAppointment: (id: string, data: Partial<Appointment>) => void;
+  deleteAppointment: (id: string) => void;
+  updateAppointmentStatus: (id: string, status: Appointment['status']) => void;
+
+  // Tests & Packages
+  addTest: (test: Omit<DiagnosticTest, 'id'>) => void;
+  updateTest: (id: string, test: Partial<DiagnosticTest>) => void;
+  deleteTest: (id: string) => void;
+  addPackage: (pkg: Omit<TestPackage, 'id'>) => void;
+  updatePackage: (id: string, pkg: Partial<TestPackage>) => void;
+  deletePackage: (id: string) => void;
+
+  // Booking & Billing
+  createBooking: (bookingData: {
+    patientId: string;
+    testIds: string[];
+    packageIds: string[];
+    discountAmount: number;
+    discountPercent: number;
+    paidAmount: number;
+    paymentMethod: TestBooking['paymentMethod'];
+    referringDoctorId?: string;
+  }) => { success: boolean; booking?: TestBooking; error?: string };
+  payDueBalance: (
+    patientId: string,
+    amountPaid: number,
+    paymentMethod: TestBooking['paymentMethod'],
+    notes?: string
+  ) => { success: boolean; receiptNumber?: string; previousBalance?: number; newBalance?: number; error?: string };
+  updateBooking: (id: string, data: Partial<TestBooking>) => void;
+  deleteBooking: (id: string) => void;
+
+  // Sample Management
+  addSample: (sampleData: Omit<DiagnosticSample, 'id' | 'barcode'> & { barcode?: string }) => DiagnosticSample;
+  updateSample: (id: string, data: Partial<DiagnosticSample>) => void;
+  deleteSample: (id: string) => void;
+  updateSampleStatus: (sampleId: string, status: SampleStatus, reason?: string) => void;
+
+  // Result & Report Management
+  saveResultsDraft: (reportId: string, testGroups: TestResultGroup[], remarks: string, interpretation: string) => void;
+  submitForVerification: (reportId: string, testGroups: TestResultGroup[], remarks: string, interpretation: string) => void;
+  verifyAndPublishReport: (reportId: string, pathologistName: string, pathologistDesignation: string, remarks?: string, interpretation?: string, pathologistSignatureUrl?: string) => void;
+  rejectReport: (reportId: string, remarks: string) => void;
+  sendBackForCorrection: (reportId: string, remarks: string) => void;
+  recordReportDownload: (reportId: string) => void;
+  deleteReport: (reportId: string) => void;
+  updateReportDemographics: (reportId: string, demographics: {
+    patientName: string;
+    age: number;
+    gender: Gender;
+    mobile: string;
+    parentOrSpouseName?: string;
+    referringDoctorName?: string;
+  }) => void;
+
+  // Inventory & Equipment
+  addInventoryItem: (item: Omit<InventoryItem, 'id' | 'status'>) => void;
+  updateInventoryStock: (id: string, newStock: number) => void;
+  updateInventoryItem: (id: string, data: Partial<InventoryItem>) => void;
+  deleteInventoryItem: (id: string) => void;
+  addEquipment: (eq: Omit<Equipment, 'id'>) => void;
+  updateEquipment: (id: string, eq: Partial<Equipment>) => void;
+  deleteEquipment: (id: string) => void;
+
+  // Staff & Admin Management
+  addStaffMember: (member: Omit<StaffMember, 'id'>) => { success: boolean; error?: string };
+  updateStaffMember: (id: string, data: Partial<StaffMember>) => void;
+  deleteStaffMember: (id: string) => void;
+  resetStaffPassword: (id: string, newPassword: string) => void;
+
+  // Doctors & Referral Management
+  addDoctor: (doctor: Omit<Doctor, 'id'> & { id?: string }) => { success: boolean; error?: string };
+  updateDoctor: (id: string, data: Partial<Doctor>) => void;
+  deleteDoctor: (id: string) => void;
+
+  // Accounts & Expenses
+  addExpense: (expense: Omit<ExpenseRecord, 'id'>) => void;
+  updateExpense: (id: string, data: Partial<ExpenseRecord>) => void;
+  deleteExpense: (id: string) => void;
+
+  // Bulk Salary Disbursement Vouchers
+  bulkSalaryVouchers: BulkSalaryDisbursementVoucher[];
+  addBulkSalaryVoucher: (voucher: Omit<BulkSalaryDisbursementVoucher, 'id' | 'createdAt'>) => BulkSalaryDisbursementVoucher;
+  deleteBulkSalaryVoucher: (id: string) => void;
+
+  // Settings & Notifications
+  updateSettings: (newSettings: Partial<LabSettings>) => void;
+  markNotificationRead: (id: string) => void;
+  clearAllNotifications: () => void;
+  deleteNotification: (id: string) => void;
+  deleteNotifications: (ids: string[]) => void;
+  deleteAllNotifications: () => void;
+  deleteReadNotifications: () => void;
+
+  // Real OTP & SMS Gateway Dispatch
+  dispatchedSms: DispatchedSms[];
+  smsGatewaySettings: SmsGatewaySettings;
+  latestDispatchedSms: DispatchedSms | null;
+  activeOtpSessions: Record<string, ActiveOtpSession>;
+  updateSmsGatewaySettings: (settings: Partial<SmsGatewaySettings>) => void;
+  dismissLatestSms: () => void;
+  clearSmsLogs: () => void;
+  sendManualSms: (mobile: string, message: string) => Promise<{ success: boolean; message: string }>;
+
+  // Patient Portal Real OTP Helpers
+  requestOtp: (identifier: string) => Promise<{ 
+    success: boolean; 
+    message: string; 
+    maskedMobile?: string; 
+    patient?: Patient;
+    otpCode?: string;
+    smsRecord?: DispatchedSms;
+  }>;
+  verifyOtp: (identifier: string, enteredOtp: string) => { success: boolean; patient?: Patient; reports?: DiagnosticReport[]; error?: string };
+
+  // Cloud Supabase Sync
+  supabaseStatus: SupabaseSyncStatus;
+  syncToSupabase: () => Promise<SupabaseSyncStatus>;
+  pullFromSupabase: () => Promise<SupabaseSyncStatus>;
+
+  // Reset demo data
+  resetAllData: () => void;
+}
+
+const LabContext = createContext<LabContextType | undefined>(undefined);
+
+export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  // Load and sanitize records ensuring all Patient Ref/IDs, Report Numbers, and APT Numbers are non-serial
+  const [sanitizedData] = useState(() => {
+    let pList: Patient[] = INITIAL_PATIENTS;
+    const savedP = localStorage.getItem('ldms_patients');
+    if (savedP) {
+      try {
+        const parsedP = JSON.parse(savedP);
+        if (Array.isArray(parsedP) && parsedP.length > 0) pList = parsedP;
+      } catch {}
+    }
+
+    let bList: TestBooking[] = INITIAL_BOOKINGS;
+    const savedB = localStorage.getItem('ldms_bookings');
+    if (savedB) {
+      try {
+        const rawB: TestBooking[] = JSON.parse(savedB);
+        if (Array.isArray(rawB)) {
+          bList = rawB.filter(b => !EXCLUDED_INVOICE_NUMBERS.includes(b.invoiceNumber));
+        }
+      } catch {}
+    }
+
+    let sList: DiagnosticSample[] = INITIAL_SAMPLES;
+    const savedS = localStorage.getItem('ldms_samples');
+    if (savedS) {
+      try {
+        const parsedS = JSON.parse(savedS);
+        if (Array.isArray(parsedS) && parsedS.length > 0) sList = parsedS;
+      } catch {}
+    }
+
+    let rList: DiagnosticReport[] = INITIAL_REPORTS;
+    const savedR = localStorage.getItem('ldms_reports');
+    if (savedR) {
+      try {
+        const rawR: DiagnosticReport[] = JSON.parse(savedR);
+        if (Array.isArray(rawR)) {
+          rList = rawR.filter(r => !EXCLUDED_REPORT_IDS.includes(r.id) && !EXCLUDED_REPORT_IDS.includes(r.reportNumber));
+        }
+      } catch {}
+    }
+
+    let aList: Appointment[] = INITIAL_APPOINTMENTS;
+    const savedA = localStorage.getItem('ldms_appointments');
+    if (savedA) {
+      try {
+        const parsedA = JSON.parse(savedA);
+        if (Array.isArray(parsedA) && parsedA.length > 0) aList = parsedA;
+      } catch {}
+    }
+
+    // Filter out dummy patient and dummy appointment demo data
+    pList = pList.filter(p => !isDummyPatient(p));
+    aList = aList.filter(a => !isDummyAppointment(a));
+    bList = bList.filter(b => !isDummyBooking(b));
+    sList = sList.filter(s => !isDummySample(s));
+    rList = rList.filter(r => !isDummyReport(r));
+
+    const migrated = sanitizeAndMigrateSerialData(pList, bList, sList, rList, aList);
+
+    try {
+      localStorage.setItem('ldms_patients', JSON.stringify(migrated.patients));
+      localStorage.setItem('ldms_bookings', JSON.stringify(migrated.bookings));
+      localStorage.setItem('ldms_samples', JSON.stringify(migrated.samples));
+      localStorage.setItem('ldms_reports', JSON.stringify(migrated.reports));
+      localStorage.setItem('ldms_appointments', JSON.stringify(migrated.appointments));
+    } catch (err) {
+      console.error('Failed to sync migrated non-serial records to localStorage', err);
+    }
+
+    return migrated;
+  });
+
+  // Current user & role
+  const [currentRole, setCurrentRole] = useState<UserRole>('SUPER_ADMIN');
+
+  const [patients, setPatients] = useState<Patient[]>(sanitizedData.patients);
+
+  const [doctors, setDoctors] = useState<Doctor[]>(() => {
+    const saved = localStorage.getItem('ldms_doctors');
+    return saved ? JSON.parse(saved) : INITIAL_DOCTORS;
+  });
+
+  const [tests, setTests] = useState<DiagnosticTest[]>(() => {
+    const saved = localStorage.getItem('ldms_tests');
+    return saved ? JSON.parse(saved) : INITIAL_TESTS;
+  });
+
+  const [packages, setPackages] = useState<TestPackage[]>(() => {
+    const saved = localStorage.getItem('ldms_packages');
+    return saved ? JSON.parse(saved) : INITIAL_PACKAGES;
+  });
+
+  const [bookings, setBookings] = useState<TestBooking[]>(sanitizedData.bookings);
+
+  const [samples, setSamples] = useState<DiagnosticSample[]>(sanitizedData.samples);
+
+  const [reports, setReports] = useState<DiagnosticReport[]>(() => {
+    return sanitizedData.reports.map(r => ({
+      ...r,
+      // Cap report portal downloads to maximum 3; if previously inflated > 3 from admin clicks, set to 1 for patient testing
+      downloadCount: (r.downloadCount && r.downloadCount > 3) ? 1 : Math.min(3, Math.max(0, r.downloadCount || 0))
+    }));
+  });
+
+  const [appointments, setAppointments] = useState<Appointment[]>(sanitizedData.appointments);
+
+  const [inventory, setInventory] = useState<InventoryItem[]>(() => {
+    const saved = localStorage.getItem('ldms_inventory');
+    return saved ? JSON.parse(saved) : INITIAL_INVENTORY;
+  });
+
+  const [equipment, setEquipment] = useState<Equipment[]>(() => {
+    const saved = localStorage.getItem('ldms_equipment');
+    return saved ? JSON.parse(saved) : INITIAL_EQUIPMENT;
+  });
+
+  const [expenses, setExpenses] = useState<ExpenseRecord[]>(() => {
+    const saved = localStorage.getItem('ldms_expenses');
+    return saved ? JSON.parse(saved) : INITIAL_EXPENSES;
+  });
+
+  const [staff, setStaff] = useState<StaffMember[]>(() => {
+    const saved = localStorage.getItem('ldms_staff');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (parsed.length > 0 && parsed[0].parentsName) {
+          return parsed.map((s: StaffMember) => {
+            const pf = s.deductionPf !== undefined ? s.deductionPf : Math.round((s.salaryMonthly || 0) * 0.06);
+            const pt = s.deductionPt !== undefined ? s.deductionPt : ((s.salaryMonthly || 0) > 15000 ? 200 : 0);
+            const tds = s.deductionTds !== undefined ? s.deductionTds : ((s.salaryMonthly || 0) > 100000 ? Math.round((s.salaryMonthly || 0) * 0.05) : 0);
+            const other = s.deductionOther !== undefined ? s.deductionOther : 0;
+            const total = pf + pt + tds + other;
+            const net = Math.max(0, (s.salaryMonthly || 0) - total);
+            return {
+              ...s,
+              signatureUrl: s.signatureUrl || DEFAULT_STAFF_SIGNATURES[s.role] || '',
+              deductionPf: pf,
+              deductionPt: pt,
+              deductionTds: tds,
+              deductionOther: other,
+              totalDeductions: total,
+              netSalaryMonthly: net
+            };
+          });
+        }
+      } catch (e) {}
+    }
+    return INITIAL_STAFF;
+  });
+
+  const [currentStaffUser, setCurrentStaffUser] = useState<StaffMember | null>(() => {
+    // When running the website first, DO NOT autologin. First enter login credentials then login.
+    if (typeof window === 'undefined') return null;
+
+    // Clean up any legacy persistent autologin token
+    localStorage.removeItem('ldms_current_staff_id');
+
+    // Only restore session if actively authenticated during this specific browser tab session
+    const sessionStaffId = sessionStorage.getItem('ldms_active_session_staff_id');
+    if (sessionStaffId && sessionStaffId !== 'LOGGED_OUT') {
+      const savedStaff = localStorage.getItem('ldms_staff');
+      let staffPool = INITIAL_STAFF;
+      if (savedStaff) {
+        try {
+          const parsed = JSON.parse(savedStaff);
+          if (Array.isArray(parsed) && parsed.length > 0) staffPool = parsed;
+        } catch (e) {}
+      }
+      const match = staffPool.find(s => s.id === sessionStaffId);
+      if (match && match.active !== false) return match;
+    }
+
+    return null;
+  });
+
+  const [notifications, setNotifications] = useState<NotificationItem[]>(() => {
+    const saved = localStorage.getItem('ldms_notifications');
+    return saved ? JSON.parse(saved) : INITIAL_NOTIFICATIONS;
+  });
+
+  const [settings, setSettings] = useState<LabSettings>(() => {
+    const saved = localStorage.getItem('ldms_settings');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        return {
+          ...INITIAL_LAB_SETTINGS,
+          ...parsed,
+          enableBookSampleCollection: parsed.enableBookSampleCollection !== undefined ? parsed.enableBookSampleCollection : true,
+          enableDownloadReports: parsed.enableDownloadReports !== undefined ? parsed.enableDownloadReports : true,
+          sessionTimeoutMinutes: parsed.sessionTimeoutMinutes !== undefined ? parsed.sessionTimeoutMinutes : 30,
+        };
+      } catch (e) {}
+    }
+    return INITIAL_LAB_SETTINGS;
+  });
+
+  const [dispatchedSms, setDispatchedSms] = useState<DispatchedSms[]>(() => {
+    const saved = localStorage.getItem('ldms_dispatched_sms');
+    return saved ? JSON.parse(saved) : INITIAL_DISPATCHED_SMS;
+  });
+
+  const [smsGatewaySettings, setSmsGatewaySettings] = useState<SmsGatewaySettings>(() => {
+    const saved = localStorage.getItem('ldms_sms_gateway_settings');
+    return saved ? JSON.parse(saved) : INITIAL_SMS_GATEWAY_SETTINGS;
+  });
+
+  const [bulkSalaryVouchers, setBulkSalaryVouchers] = useState<BulkSalaryDisbursementVoucher[]>(() => {
+    const saved = localStorage.getItem('ldms_bulk_salary_vouchers');
+    return saved ? JSON.parse(saved) : INITIAL_BULK_SALARY_VOUCHERS;
+  });
+
+  const [activeOtpSessions, setActiveOtpSessions] = useState<Record<string, ActiveOtpSession>>({});
+  const [latestDispatchedSms, setLatestDispatchedSms] = useState<DispatchedSms | null>(null);
+
+  const [supabaseStatus, setSupabaseStatus] = useState<SupabaseSyncStatus>({
+    state: 'INITIALIZING',
+    projectId: SUPABASE_PROJECT_ID,
+    url: SUPABASE_URL
+  });
+  const supabaseReadyRef = useRef(false);
+  const syncedJsonRef = useRef<Record<SupabaseTableName, string>>({
+    patients: '',
+    appointments: '',
+    bookings: '',
+    samples: '',
+    reports: '',
+    dispatched_sms: ''
+  });
+  const latestDataRef = useRef({
+    patients,
+    appointments,
+    bookings,
+    samples,
+    reports,
+    dispatchedSms
+  });
+
+  // Save to localStorage on state changes
+  useEffect(() => { localStorage.setItem('ldms_patients', JSON.stringify(patients)); }, [patients]);
+  useEffect(() => { localStorage.setItem('ldms_doctors', JSON.stringify(doctors)); }, [doctors]);
+  useEffect(() => { localStorage.setItem('ldms_tests', JSON.stringify(tests)); }, [tests]);
+  useEffect(() => { localStorage.setItem('ldms_packages', JSON.stringify(packages)); }, [packages]);
+  useEffect(() => { localStorage.setItem('ldms_bookings', JSON.stringify(bookings)); }, [bookings]);
+  useEffect(() => { localStorage.setItem('ldms_samples', JSON.stringify(samples)); }, [samples]);
+  useEffect(() => { localStorage.setItem('ldms_reports', JSON.stringify(reports)); }, [reports]);
+  useEffect(() => { localStorage.setItem('ldms_appointments', JSON.stringify(appointments)); }, [appointments]);
+  useEffect(() => { localStorage.setItem('ldms_inventory', JSON.stringify(inventory)); }, [inventory]);
+  useEffect(() => { localStorage.setItem('ldms_equipment', JSON.stringify(equipment)); }, [equipment]);
+  useEffect(() => { localStorage.setItem('ldms_expenses', JSON.stringify(expenses)); }, [expenses]);
+  useEffect(() => { localStorage.setItem('ldms_staff', JSON.stringify(staff)); }, [staff]);
+  useEffect(() => { localStorage.setItem('ldms_notifications', JSON.stringify(notifications)); }, [notifications]);
+  useEffect(() => { localStorage.setItem('ldms_settings', JSON.stringify(settings)); }, [settings]);
+  useEffect(() => { localStorage.setItem('ldms_dispatched_sms', JSON.stringify(dispatchedSms)); }, [dispatchedSms]);
+  useEffect(() => { localStorage.setItem('ldms_sms_gateway_settings', JSON.stringify(smsGatewaySettings)); }, [smsGatewaySettings]);
+  useEffect(() => { localStorage.setItem('ldms_bulk_salary_vouchers', JSON.stringify(bulkSalaryVouchers)); }, [bulkSalaryVouchers]);
+
+  // Synchronize updates across open browser tabs (e.g. Admin Portal -> Patient Portal)
+  useEffect(() => {
+    const handleStorageSync = (e: StorageEvent) => {
+      if (e.key && e.key.startsWith('ldms_')) {
+        refreshData();
+      }
+    };
+    window.addEventListener('storage', handleStorageSync);
+    return () => window.removeEventListener('storage', handleStorageSync);
+  }, []);
+
+  // Initial Supabase cloud database hydration / seed
+  useEffect(() => {
+    let cancelled = false;
+
+    const initSupabase = async () => {
+      const res = await fetchAllPatientDomainData();
+      if (cancelled) return;
+
+      if (res.status.state !== 'CONNECTED') {
+        setSupabaseStatus(res.status);
+        return;
+      }
+
+      const cleanRemotePatients = res.patients.filter(p => !isDummyPatient(p));
+      const cleanRemoteApts = res.appointments.filter(a => !isDummyAppointment(a));
+      const cleanRemoteBookings = res.bookings.filter(
+        b => !EXCLUDED_INVOICE_NUMBERS.includes(b.invoiceNumber) && !isDummyBooking(b)
+      );
+      const cleanRemoteSamples = res.samples.filter(s => !isDummySample(s));
+      const cleanRemoteReports = res.reports.filter(
+        r => !EXCLUDED_REPORT_IDS.includes(r.id) && !EXCLUDED_REPORT_IDS.includes(r.reportNumber) && !isDummyReport(r)
+      );
+
+      const totalRemote =
+        cleanRemotePatients.length +
+        cleanRemoteApts.length +
+        cleanRemoteBookings.length +
+        cleanRemoteSamples.length +
+        cleanRemoteReports.length;
+
+      const localData = latestDataRef.current;
+      const totalLocal =
+        localData.patients.length +
+        localData.appointments.length +
+        localData.bookings.length +
+        localData.samples.length +
+        localData.reports.length;
+
+      if (totalRemote > 0) {
+        const isFirstConnect = !localStorage.getItem('ldms_supabase_connected_once');
+        const mergeById = <T extends { id: string }>(remoteArr: T[], localArr: T[]): { merged: T[]; localOnly: T[] } => {
+          const remoteIds = new Set(remoteArr.map(x => x.id));
+          const localOnly = isFirstConnect ? localArr.filter(x => !remoteIds.has(x.id)) : [];
+          return { merged: [...remoteArr, ...localOnly], localOnly };
+        };
+
+        const pM = mergeById(cleanRemotePatients, localData.patients);
+        const aM = mergeById(cleanRemoteApts, localData.appointments);
+        const bM = mergeById(cleanRemoteBookings, localData.bookings);
+        const sM = mergeById(cleanRemoteSamples, localData.samples);
+        const rM = mergeById(cleanRemoteReports, localData.reports);
+        const smsM = mergeById(res.dispatchedSms, localData.dispatchedSms);
+
+        syncedJsonRef.current = {
+          patients: JSON.stringify(cleanRemotePatients),
+          appointments: JSON.stringify(cleanRemoteApts),
+          bookings: JSON.stringify(cleanRemoteBookings),
+          samples: JSON.stringify(cleanRemoteSamples),
+          reports: JSON.stringify(cleanRemoteReports),
+          dispatched_sms: JSON.stringify(res.dispatchedSms)
+        };
+
+        setPatients(pM.merged);
+        setAppointments(aM.merged);
+        setBookings(bM.merged);
+        setSamples(sM.merged);
+        setReports(rM.merged);
+        if (smsM.merged.length > 0) {
+          setDispatchedSms(smsM.merged);
+        }
+
+        localStorage.setItem('ldms_supabase_connected_once', 'true');
+        supabaseReadyRef.current = true;
+
+        if (
+          pM.localOnly.length ||
+          aM.localOnly.length ||
+          bM.localOnly.length ||
+          sM.localOnly.length ||
+          rM.localOnly.length ||
+          smsM.localOnly.length
+        ) {
+          const pushed = await pushAllPatientDomainDataToSupabase({
+            patients: pM.merged,
+            appointments: aM.merged,
+            bookings: bM.merged,
+            samples: sM.merged,
+            reports: rM.merged,
+            dispatchedSms: smsM.merged
+          });
+          if (!cancelled) {
+            if (pushed.state === 'CONNECTED') {
+              syncedJsonRef.current = {
+                patients: JSON.stringify(pM.merged),
+                appointments: JSON.stringify(aM.merged),
+                bookings: JSON.stringify(bM.merged),
+                samples: JSON.stringify(sM.merged),
+                reports: JSON.stringify(rM.merged),
+                dispatched_sms: JSON.stringify(smsM.merged)
+              };
+            }
+            setSupabaseStatus(pushed);
+          }
+        } else {
+          setSupabaseStatus(res.status);
+        }
+      } else if (totalLocal > 0 || localData.dispatchedSms.length > 0) {
+        supabaseReadyRef.current = true;
+        localStorage.setItem('ldms_supabase_connected_once', 'true');
+        const pushed = await pushAllPatientDomainDataToSupabase(localData);
+        if (!cancelled) {
+          if (pushed.state === 'CONNECTED') {
+            syncedJsonRef.current = {
+              patients: JSON.stringify(localData.patients),
+              appointments: JSON.stringify(localData.appointments),
+              bookings: JSON.stringify(localData.bookings),
+              samples: JSON.stringify(localData.samples),
+              reports: JSON.stringify(localData.reports),
+              dispatched_sms: JSON.stringify(localData.dispatchedSms)
+            };
+          }
+          setSupabaseStatus(pushed);
+        }
+      } else {
+        supabaseReadyRef.current = true;
+        localStorage.setItem('ldms_supabase_connected_once', 'true');
+        setSupabaseStatus(res.status);
+      }
+    };
+
+    initSupabase();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Incremental real-time auto-sync of all patient domain changes to Supabase
+  useEffect(() => {
+    latestDataRef.current = { patients, appointments, bookings, samples, reports, dispatchedSms };
+    if (!supabaseReadyRef.current) return;
+
+    const timer = setTimeout(async () => {
+      const tasks: Promise<{ ok: boolean; schemaMissing?: boolean; error?: string }>[] = [];
+      const nextHashes = { ...syncedJsonRef.current };
+
+      const queueIfChanged = <T,>(
+        table: SupabaseTableName,
+        arr: T[],
+        mapper: (item: T) => Record<string, any>
+      ) => {
+        const serialized = JSON.stringify(arr);
+        if (serialized !== syncedJsonRef.current[table]) {
+          nextHashes[table] = serialized;
+          if (arr.length > 0) {
+            tasks.push(upsertRecordsToSupabase(table, arr.map(mapper)));
+          }
+        }
+      };
+
+      queueIfChanged('patients', patients, mapPatientToRow);
+      queueIfChanged('appointments', appointments, mapAppointmentToRow);
+      queueIfChanged('bookings', bookings, mapBookingToRow);
+      queueIfChanged('samples', samples, mapSampleToRow);
+      queueIfChanged('reports', reports, mapReportToRow);
+      queueIfChanged('dispatched_sms', dispatchedSms, mapSmsToRow);
+
+      if (tasks.length === 0) return;
+
+      const results = await Promise.all(tasks);
+      const failed = results.find(r => !r.ok);
+      if (failed) {
+        setSupabaseStatus(prev => ({
+          ...prev,
+          state: failed.schemaMissing ? 'SCHEMA_REQUIRED' : 'ERROR',
+          errorMessage: failed.error
+        }));
+      } else {
+        syncedJsonRef.current = nextHashes;
+        setSupabaseStatus({
+          state: 'CONNECTED',
+          projectId: SUPABASE_PROJECT_ID,
+          url: SUPABASE_URL,
+          lastSyncedAt: new Date().toISOString(),
+          remoteCounts: {
+            patients: patients.length,
+            appointments: appointments.length,
+            bookings: bookings.length,
+            samples: samples.length,
+            reports: reports.length,
+            dispatched_sms: dispatchedSms.length
+          }
+        });
+      }
+    }, 300);
+
+    return () => clearTimeout(timer);
+  }, [patients, appointments, bookings, samples, reports, dispatchedSms]);
+
+  // Actions
+  const addPatient = (patientData: Omit<Patient, 'id' | 'refNumber' | 'registrationDate'>) => {
+    // Generate unique, non-serial Patient ID and Patient Ref (no 8825, 8826, 8827)
+    const { id: newPatId, refNumber: newRef } = generateUniquePatientCredentials(patients);
+    const newPatient: Patient = {
+      ...patientData,
+      id: newPatId,
+      refNumber: newRef,
+      registrationDate: new Date().toISOString(),
+      outstandingBalance: 0,
+      paymentStatus: 'UNPAID'
+    };
+
+    setPatients(prev => [newPatient, ...prev]);
+
+    // Send notification
+    const newNotif: NotificationItem = {
+      id: `NOTIF-${Date.now()}`,
+      title: 'New Patient Registered',
+      message: `${newPatient.name} (Ref: ${newPatient.refNumber}) was registered successfully.`,
+      type: 'INFO',
+      timestamp: new Date().toISOString(),
+      read: false,
+      linkTab: 'patients'
+    };
+    setNotifications(prev => [newNotif, ...prev]);
+
+    return { success: true, patient: newPatient };
+  };
+
+  const updatePatient = (id: string, data: Partial<Patient>) => {
+    setPatients(prev => prev.map(p => p.id === id ? { ...p, ...data } : p));
+  };
+
+  const deletePatient = (id: string) => {
+    setPatients(prev => prev.filter(p => p.id !== id));
+    void deleteRecordFromSupabase('patients', id);
+  };
+
+  const addAppointment = (aptData: Omit<Appointment, 'id' | 'createdAt'>) => {
+    // Generate unique, non-serial APT number (no serial increments)
+    const newAptId = generateUniqueAppointmentId(appointments, patients);
+
+    const newApt: Appointment = {
+      ...aptData,
+      id: newAptId,
+      createdAt: new Date().toISOString()
+    };
+
+    setAppointments(prev => {
+      const updated = [newApt, ...prev];
+      localStorage.setItem('ldms_appointments', JSON.stringify(updated));
+      return updated;
+    });
+
+    return newApt;
+  };
+
+  const updateAppointment = (id: string, data: Partial<Appointment>) => {
+    setAppointments(prev => {
+      const updated = prev.map(a => a.id === id ? { ...a, ...data } : a);
+      localStorage.setItem('ldms_appointments', JSON.stringify(updated));
+      return updated;
+    });
+  };
+
+  const deleteAppointment = (id: string) => {
+    setAppointments(prev => {
+      const updated = prev.filter(a => a.id !== id);
+      localStorage.setItem('ldms_appointments', JSON.stringify(updated));
+      return updated;
+    });
+    void deleteRecordFromSupabase('appointments', id);
+  };
+
+  const updateAppointmentStatus = (id: string, status: Appointment['status']) => {
+    setAppointments(prev => {
+      const updated = prev.map(a => a.id === id ? { ...a, status } : a);
+      localStorage.setItem('ldms_appointments', JSON.stringify(updated));
+      return updated;
+    });
+  };
+
+  const addTest = (testData: Omit<DiagnosticTest, 'id'>) => {
+    const newTest: DiagnosticTest = {
+      ...testData,
+      id: `TEST-${Date.now().toString().slice(-4)}`
+    };
+    setTests(prev => [...prev, newTest]);
+  };
+
+  const updateTest = (id: string, testData: Partial<DiagnosticTest>) => {
+    setTests(prev => prev.map(t => t.id === id ? { ...t, ...testData } : t));
+  };
+
+  const deleteTest = (id: string) => {
+    setTests(prev => prev.filter(t => t.id !== id));
+  };
+
+  const addPackage = (pkgData: Omit<TestPackage, 'id'>) => {
+    const newPkg: TestPackage = {
+      ...pkgData,
+      id: `PKG-${Date.now().toString().slice(-4)}`
+    };
+    setPackages(prev => [...prev, newPkg]);
+  };
+
+  const updatePackage = (id: string, pkgData: Partial<TestPackage>) => {
+    setPackages(prev => {
+      const updated = prev.map(p => p.id === id ? { ...p, ...pkgData } : p);
+      localStorage.setItem('ldms_packages', JSON.stringify(updated));
+      return updated;
+    });
+  };
+
+  const deletePackage = (id: string) => {
+    setPackages(prev => {
+      const updated = prev.filter(p => p.id !== id);
+      localStorage.setItem('ldms_packages', JSON.stringify(updated));
+      return updated;
+    });
+  };
+
+  const createBooking = (bookingData: {
+    patientId: string;
+    testIds: string[];
+    packageIds: string[];
+    discountAmount: number;
+    discountPercent: number;
+    paidAmount: number;
+    paymentMethod: TestBooking['paymentMethod'];
+    referringDoctorId?: string;
+  }) => {
+    const patient = patients.find(p => p.id === bookingData.patientId);
+    if (!patient) return { success: false, error: 'Patient not found' };
+
+    // Calculate total amount
+    let subtotal = 0;
+    const allSelectedTestNames: string[] = [];
+
+    bookingData.testIds.forEach(tId => {
+      const t = tests.find(item => item.id === tId);
+      if (t) {
+        subtotal += t.price;
+        allSelectedTestNames.push(t.name);
+      }
+    });
+
+    bookingData.packageIds.forEach(pId => {
+      const p = packages.find(item => item.id === pId);
+      if (p) {
+        subtotal += p.packagePrice;
+        allSelectedTestNames.push(p.name);
+      }
+    });
+
+    const netPayable = Math.max(0, subtotal - bookingData.discountAmount);
+    const dueAmount = Math.max(0, netPayable - bookingData.paidAmount);
+
+    const maxBookingNum = bookings.reduce((max, b) => {
+      const match = (b.invoiceNumber || '').match(/INV-2026-0?(\d+)/) || (b.id || '').match(/BKG-(\d+)/);
+      const val = match ? parseInt(match[1], 10) : 0;
+      return val > max ? val : max;
+    }, 9061);
+    const bookingNum = maxBookingNum + 1;
+    const bookingId = `BKG-${bookingNum}`;
+    const invoiceNum = `INV-2026-0${bookingNum}`;
+    const reportNum = generateUniqueReportNumber(reports);
+    const barcodeVal = `SMP-${882190 + bookings.length}`;
+
+    const referringDoc = doctors.find(d => d.id === bookingData.referringDoctorId);
+
+    const newBooking: TestBooking = {
+      id: bookingId,
+      invoiceNumber: invoiceNum,
+      patientId: patient.id,
+      patientRef: patient.refNumber,
+      patientName: patient.name,
+      patientAge: patient.age,
+      patientGender: patient.gender,
+      mobile: patient.mobile,
+      bookingDate: new Date().toISOString(),
+      testIds: bookingData.testIds,
+      packageIds: bookingData.packageIds,
+      totalAmount: subtotal,
+      discountAmount: bookingData.discountAmount,
+      discountPercent: bookingData.discountPercent,
+      netPayable: netPayable,
+      paidAmount: bookingData.paidAmount,
+      dueAmount: dueAmount,
+      paymentMethod: bookingData.paymentMethod,
+      referringDoctorId: bookingData.referringDoctorId,
+      referringDoctorName: referringDoc ? referringDoc.name : undefined,
+      status: 'PENDING_SAMPLE'
+    };
+
+    // Update patient outstanding balance and payment status
+    if (dueAmount > 0) {
+      updatePatient(patient.id, { 
+        outstandingBalance: (patient.outstandingBalance || 0) + dueAmount,
+        paymentStatus: 'UNPAID'
+      });
+    } else {
+      updatePatient(patient.id, { 
+        outstandingBalance: 0,
+        paymentStatus: 'PAID'
+      });
+    }
+
+    // Invoice completed - only add to bookings. Do NOT send to Phlebotomy until manually forwarded from Patient Management
+    setBookings(prev => [newBooking, ...prev]);
+
+    // Send in-app notification
+    const newNotif: NotificationItem = {
+      id: `NOTIF-${Date.now()}`,
+      title: 'New Booking & Invoice Generated',
+      message: `${invoiceNum} created for ${patient.name}. Collected ₹${bookingData.paidAmount} via ${bookingData.paymentMethod}.`,
+      type: 'PAYMENT',
+      timestamp: new Date().toISOString(),
+      read: false,
+      linkTab: 'billing'
+    };
+    setNotifications(prev => [newNotif, ...prev]);
+
+    return { success: true, booking: newBooking };
+  };
+
+  const payDueBalance = (
+    patientId: string,
+    amountPaid: number,
+    paymentMethod: TestBooking['paymentMethod'],
+    notes?: string
+  ): { success: boolean; receiptNumber?: string; previousBalance?: number; newBalance?: number; error?: string } => {
+    const patient = patients.find(p => p.id === patientId);
+    if (!patient) {
+      return { success: false, error: 'Patient record not found.' };
+    }
+
+    if (amountPaid <= 0) {
+      return { success: false, error: 'Please enter a valid payment amount greater than zero.' };
+    }
+
+    const previousBalance = patient.outstandingBalance || 0;
+    const newBalance = Math.max(0, previousBalance - amountPaid);
+    const receiptNum = `RCP-2026-${Math.floor(10000 + Math.random() * 90000)}`;
+
+    // 1. Update patient outstanding balance and payment status
+    updatePatient(patientId, { 
+      outstandingBalance: newBalance,
+      paymentStatus: newBalance === 0 ? 'PAID' : 'UNPAID'
+    });
+
+    // 2. Allocate payment to patient's pending bookings (reducing dueAmount)
+    let unallocated = amountPaid;
+    setBookings(prev => {
+      const updated = prev.map(b => {
+        const matchesPatient = b.patientId === patientId ||
+          (patient.refNumber && b.patientRef === patient.refNumber) ||
+          (b.patientName && patient.name && b.patientName.toLowerCase().trim() === patient.name.toLowerCase().trim());
+
+        if (matchesPatient) {
+          if (newBalance === 0) {
+            // Patient due balance is fully paid! Clear remaining due
+            return {
+              ...b,
+              paidAmount: b.netPayable,
+              dueAmount: 0
+            };
+          } else if (b.dueAmount > 0 && unallocated > 0) {
+            const deduction = Math.min(b.dueAmount, unallocated);
+            unallocated -= deduction;
+            return {
+              ...b,
+              paidAmount: b.paidAmount + deduction,
+              dueAmount: Math.max(0, b.dueAmount - deduction)
+            };
+          }
+        }
+        return b;
+      });
+      localStorage.setItem('ldms_bookings', JSON.stringify(updated));
+      return updated;
+    });
+
+    // 3. Add to notification log
+    const notif: NotificationItem = {
+      id: `NOTIF-${Date.now()}`,
+      title: 'Due Balance Payment Collected',
+      message: `Received ₹${amountPaid} via ${paymentMethod} from ${patient.name} (${patient.refNumber}). Remaining Due: ₹${newBalance}. Receipt #${receiptNum}`,
+      type: 'PAYMENT',
+      timestamp: new Date().toISOString(),
+      read: false,
+      linkTab: 'booking'
+    };
+    setNotifications(prev => [notif, ...prev]);
+
+    return {
+      success: true,
+      receiptNumber: receiptNum,
+      previousBalance,
+      newBalance
+    };
+  };
+
+  const updateBooking = (id: string, data: Partial<TestBooking>) => {
+    setBookings(prev => {
+      const updated = prev.map(b => b.id === id ? { ...b, ...data } : b);
+      localStorage.setItem('ldms_bookings', JSON.stringify(updated));
+      return updated;
+    });
+  };
+
+  const deleteBooking = (id: string) => {
+    const target = bookings.find(b => b.id === id || b.invoiceNumber === id);
+    setBookings(prev => {
+      const updated = prev.filter(b => b.id !== id && b.invoiceNumber !== id);
+      localStorage.setItem('ldms_bookings', JSON.stringify(updated));
+      return updated;
+    });
+    if (target?.id) {
+      void deleteRecordFromSupabase('bookings', target.id);
+    }
+  };
+
+  const updateSampleStatus = (sampleId: string, status: SampleStatus, reason?: string) => {
+    setSamples(prev => prev.map(s => {
+      if (s.id === sampleId) {
+        return {
+          ...s,
+          status,
+          rejectionReason: reason || s.rejectionReason,
+          acceptedAt: status === 'ACCEPTED' ? new Date().toISOString() : s.acceptedAt,
+          testedAt: status === 'PROCESSING' ? (s.testedAt || new Date().toISOString()) : s.testedAt,
+          isTestedArchived: status === 'PROCESSING' ? true : s.isTestedArchived
+        };
+      }
+      return s;
+    }));
+
+    // Find target sample
+    const targetSample = samples.find(s => s.id === sampleId);
+    if (!targetSample) return;
+
+    // 1. Also sync booking status
+    if (targetSample.bookingId) {
+      setBookings(prev => prev.map(b => {
+        if (b.id === targetSample.bookingId) {
+          if (status === 'ACCEPTED' || status === 'PROCESSING') {
+            return { ...b, status: 'PROCESSING' };
+          }
+        }
+        return b;
+      }));
+    }
+
+    // 2. When status is 'PROCESSING' (Run Test is clicked):
+    // Also send the same data to "Medical Technologist Workstation Diagnostic Test Result Entry & Validation" for result entry
+    if (status === 'PROCESSING') {
+      const linkedPatient = patients.find(p => 
+        p.id === targetSample.patientId || 
+        (targetSample.patientRef && p.refNumber?.toUpperCase() === targetSample.patientRef.toUpperCase())
+      );
+
+      // Check if report already exists for this sample/booking/patient
+      const existingReport = reports.find(r => 
+        (targetSample.bookingId && r.bookingId === targetSample.bookingId) ||
+        (targetSample.patientId && r.patientId === targetSample.patientId) ||
+        (targetSample.patientRef && r.patientRef?.toUpperCase() === targetSample.patientRef.toUpperCase())
+      );
+
+      let reportIdForTech = '';
+
+      if (existingReport) {
+        reportIdForTech = existingReport.id;
+        setReports(prev => prev.map(r => {
+          if (r.id === existingReport.id) {
+            return {
+              ...r,
+              status: (r.status === 'PUBLISHED' || r.status === 'AWAITING_VERIFICATION') ? r.status : 'PENDING_ENTRY',
+              sampleReceivedDate: new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
+            };
+          }
+          return r;
+        }));
+      } else {
+        // Resolve test groups & investigation parameters from Master Catalog
+        const initialTestGroups: TestResultGroup[] = [];
+
+        (targetSample.testNames || []).forEach(tName => {
+          const matchedTest = tests.find(t => 
+            t.name.toLowerCase().trim() === tName.toLowerCase().trim() ||
+            t.code.toLowerCase().trim() === tName.toLowerCase().trim() ||
+            tName.toLowerCase().includes(t.name.toLowerCase()) ||
+            t.name.toLowerCase().includes(tName.toLowerCase())
+          );
+
+          if (matchedTest && matchedTest.parameters && matchedTest.parameters.length > 0) {
+            initialTestGroups.push({
+              testId: matchedTest.id,
+              testName: matchedTest.name,
+              category: matchedTest.category || 'General Pathology',
+              parameters: matchedTest.parameters.map(param => {
+                const matchingRange = param.referenceRanges?.[0];
+                const rangeStr = matchingRange ? (
+                  matchingRange.textRange || `${matchingRange.normalMin} - ${matchingRange.normalMax}`
+                ) : '';
+
+                return {
+                  parameterId: param.id,
+                  parameterName: param.name,
+                  observedValue: '',
+                  unit: param.unit || '',
+                  referenceRangeText: rangeStr,
+                  flag: 'NORMAL',
+                  method: param.method || ''
+                };
+              })
+            });
+          } else {
+            initialTestGroups.push({
+              testId: `TEST-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+              testName: tName,
+              category: 'General Pathology',
+              parameters: [
+                {
+                  parameterId: `PARAM-${Date.now()}-1`,
+                  parameterName: tName,
+                  observedValue: '',
+                  unit: '',
+                  referenceRangeText: 'Standard',
+                  flag: 'NORMAL',
+                  method: 'Automated Analyzer'
+                }
+              ]
+            });
+          }
+        });
+
+        // Generate unique non-serial report number (no 9054, 9055, 9056 serial numbers)
+        const reportNum = generateUniqueReportNumber(reports);
+        reportIdForTech = reportNum;
+
+        const newReport: DiagnosticReport = {
+          id: reportNum,
+          reportNumber: reportNum,
+          bookingId: targetSample.bookingId || `BKG-${Date.now().toString().slice(-4)}`,
+          patientId: linkedPatient?.id || targetSample.patientId,
+          patientRef: linkedPatient?.refNumber || targetSample.patientRef,
+          patientName: targetSample.patientName,
+          parentOrSpouseName: linkedPatient?.parentOrSpouseName,
+          age: linkedPatient?.age || 35,
+          gender: linkedPatient?.gender || 'Male',
+          mobile: linkedPatient?.mobile || '',
+          referringDoctorName: linkedPatient?.referringDoctorName || 'Self / General OPD',
+          sampleCollectionDate: targetSample.collectionTime 
+            ? new Date(targetSample.collectionTime).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) 
+            : new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }),
+          sampleReceivedDate: new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }),
+          reportDate: new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }),
+          status: 'PENDING_ENTRY',
+          technicianName: 'Ramesh Patel, DMLT',
+          qrCodeVerificationUrl: `https://gcpathology.in/verify?rpt=${reportNum}&auth=${Math.random().toString(36).substring(2, 10)}`,
+          version: 1,
+          downloadCount: 0,
+          clinicalRemarks: '',
+          interpretation: '',
+          testGroups: initialTestGroups
+        };
+
+        setReports(prev => [newReport, ...prev]);
+      }
+
+      // Pre-select this report for the Medical Technologist Workstation
+      if (reportIdForTech) {
+        sessionStorage.setItem('ldms_select_report_id', reportIdForTech);
+      }
+
+      // Send in-app notification to Medical Technologist
+      const notif: NotificationItem = {
+        id: `NOTIF-${Date.now()}`,
+        title: 'Specimen Sent to Result Entry',
+        message: `Sample ${targetSample.barcode} for ${targetSample.patientName} (${targetSample.patientRef}) sent to Medical Technologist Workstation for result entry.`,
+        type: 'SAMPLE',
+        timestamp: new Date().toISOString(),
+        read: false,
+        linkTab: 'results'
+      };
+      setNotifications(prev => [notif, ...prev]);
+    }
+  };
+
+  const addSample = (sampleData: Omit<DiagnosticSample, 'id' | 'barcode'> & { barcode?: string }): DiagnosticSample => {
+    // Generate next unique barcode sequence
+    const maxBarcodeNum = samples.reduce((max, s) => {
+      const match = s.barcode.match(/SMP-(\d+)/);
+      const val = match ? parseInt(match[1], 10) : 0;
+      return val > max ? val : max;
+    }, 882194);
+    const nextNum = maxBarcodeNum + 1;
+    const barcode = sampleData.barcode || `SMP-${nextNum}`;
+
+    const newSample: DiagnosticSample = {
+      ...sampleData,
+      id: barcode,
+      barcode,
+      collectionTime: sampleData.collectionTime || new Date().toISOString()
+    };
+
+    setSamples(prev => [newSample, ...prev]);
+
+    // Send in-app notification
+    const notif: NotificationItem = {
+      id: `NOTIF-${Date.now()}`,
+      title: 'New Specimen Accessioned',
+      message: `Specimen ${newSample.barcode} for ${newSample.patientName} (${newSample.patientRef}) registered for accessioning.`,
+      type: 'SAMPLE',
+      timestamp: new Date().toISOString(),
+      read: false,
+      linkTab: 'samples'
+    };
+    setNotifications(prev => [notif, ...prev]);
+
+    return newSample;
+  };
+
+  const updateSample = (id: string, data: Partial<DiagnosticSample>) => {
+    setSamples(prev => prev.map(s => s.id === id ? { ...s, ...data } : s));
+  };
+
+  const deleteSample = (id: string) => {
+    setSamples(prev => prev.filter(s => s.id !== id));
+    void deleteRecordFromSupabase('samples', id);
+  };
+
+  const saveResultsDraft = (reportId: string, testGroups: TestResultGroup[], remarks: string, interpretation: string) => {
+    setReports(prev => prev.map(r => {
+      if (r.id === reportId) {
+        return {
+          ...r,
+          testGroups,
+          clinicalRemarks: remarks,
+          interpretation,
+          status: 'UNDER_PROCESSING'
+        };
+      }
+      return r;
+    }));
+  };
+
+  const submitForVerification = (reportId: string, testGroups: TestResultGroup[], remarks: string, interpretation: string) => {
+    const technician = staff.find(s => s.role === 'TECHNICIAN' || (currentStaffUser && s.id === currentStaffUser.id)) || currentStaffUser;
+    const techName = currentStaffUser?.name || 'Ramesh Patel, DMLT';
+    const techSig = currentStaffUser?.signatureUrl || technician?.signatureUrl || DEFAULT_STAFF_SIGNATURES.TECHNICIAN;
+
+    setReports(prev => prev.map(r => {
+      if (r.id === reportId) {
+        return {
+          ...r,
+          testGroups,
+          clinicalRemarks: remarks,
+          interpretation,
+          status: 'AWAITING_VERIFICATION',
+          technicianName: r.technicianName || techName,
+          technicianSignatureUrl: r.technicianSignatureUrl || techSig,
+          correctionRemarks: undefined,
+          reportDate: new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
+        };
+      }
+      return r;
+    }));
+
+    // Sync booking status to READY_FOR_VERIFICATION
+    const rpt = reports.find(r => r.id === reportId);
+    if (rpt) {
+      setBookings(prev => prev.map(b => b.id === rpt.bookingId ? { ...b, status: 'READY_FOR_VERIFICATION' } : b));
+    }
+
+    // Trigger notification for Pathologist
+    const notif: NotificationItem = {
+      id: `NOTIF-${Date.now()}`,
+      title: 'Report Ready for Verification',
+      message: `Report ${reportId} for ${rpt?.patientName || 'Patient'} submitted by technician and moved to Consultant Pathologist Verification Station.`,
+      type: 'SAMPLE',
+      timestamp: new Date().toISOString(),
+      read: false,
+      linkTab: 'verification'
+    };
+    setNotifications(prev => [notif, ...prev]);
+  };
+
+  const verifyAndPublishReport = (
+    reportId: string,
+    pathologistName: string,
+    pathologistDesignation: string,
+    remarks?: string,
+    interpretation?: string,
+    pathologistSignatureUrl?: string
+  ) => {
+    const doctorStaff = staff.find(s => s.role === 'PATHOLOGIST' || s.name === pathologistName);
+    const resolvedSignature = pathologistSignatureUrl || currentStaffUser?.signatureUrl || doctorStaff?.signatureUrl || DEFAULT_STAFF_SIGNATURES.PATHOLOGIST;
+
+    setReports(prev => prev.map(r => {
+      if (r.id === reportId) {
+        return {
+          ...r,
+          status: 'PUBLISHED',
+          pathologistName,
+          pathologistDesignation,
+          pathologistSignatureUrl: resolvedSignature,
+          verifiedAt: new Date().toISOString(),
+          publishedAt: new Date().toISOString(),
+          clinicalRemarks: remarks !== undefined ? remarks : r.clinicalRemarks,
+          interpretation: interpretation !== undefined ? interpretation : r.interpretation
+        };
+      }
+      return r;
+    }));
+
+    // Sync booking status to REPORT_PUBLISHED
+    const rpt = reports.find(r => r.id === reportId);
+    if (rpt) {
+      setBookings(prev => prev.map(b => b.id === rpt.bookingId ? { ...b, status: 'REPORT_PUBLISHED' } : b));
+    }
+
+    // Trigger notification
+    const notif: NotificationItem = {
+      id: `NOTIF-${Date.now()}`,
+      title: 'Report Published to Patient Portal',
+      message: `Report ${reportId} for ${rpt?.patientName || 'Patient'} has been verified and published. Ready for download.`,
+      type: 'REPORT',
+      timestamp: new Date().toISOString(),
+      read: false,
+      linkTab: 'reports'
+    };
+    setNotifications(prev => [notif, ...prev]);
+  };
+
+  const rejectReport = (reportId: string, remarks: string) => {
+    setReports(prev => prev.map(r => {
+      if (r.id === reportId) {
+        return {
+          ...r,
+          status: 'REJECTED',
+          clinicalRemarks: remarks
+        };
+      }
+      return r;
+    }));
+
+    // Sync booking status back to PROCESSING for re-run
+    const rpt = reports.find(r => r.id === reportId);
+    if (rpt) {
+      setBookings(prev => prev.map(b => b.id === rpt.bookingId ? { ...b, status: 'PROCESSING' } : b));
+    }
+  };
+
+  const sendBackForCorrection = (reportId: string, remarks: string) => {
+    setReports(prev => prev.map(r => {
+      if (r.id === reportId) {
+        return {
+          ...r,
+          status: 'UNDER_PROCESSING', // Returned to Medical Technologist Workstation
+          correctionRemarks: remarks,
+          clinicalRemarks: remarks || r.clinicalRemarks
+        };
+      }
+      return r;
+    }));
+
+    // Sync booking status back to PROCESSING for technologist workstation
+    const rpt = reports.find(r => r.id === reportId);
+    if (rpt) {
+      setBookings(prev => prev.map(b => b.id === rpt.bookingId ? { ...b, status: 'PROCESSING' } : b));
+    }
+
+    // Trigger notification for Medical Technologist Workstation
+    const notif: NotificationItem = {
+      id: `NOTIF-${Date.now()}`,
+      title: 'Report Sent Back for Correction',
+      message: `Report ${rpt?.reportNumber || reportId} for ${rpt?.patientName || 'Patient'} has been returned by Consultant Pathologist with correction remark: "${remarks}". Please re-validate parameters in Medical Technologist Workstation.`,
+      type: 'REPORT',
+      timestamp: new Date().toISOString(),
+      read: false,
+      linkTab: 'result-entry'
+    };
+    setNotifications(prev => [notif, ...prev]);
+  };
+
+  const recordReportDownload = (reportId: string) => {
+    setReports(prev => prev.map(r => {
+      if (r.id === reportId) {
+        const currentCount = r.downloadCount || 0;
+        return { ...r, downloadCount: Math.min(3, currentCount + 1) };
+      }
+      return r;
+    }));
+  };
+
+  const deleteReport = (reportId: string) => {
+    const target = reports.find(r => r.id === reportId || r.reportNumber === reportId);
+    setReports(prev => {
+      const updated = prev.filter(r => r.id !== reportId && r.reportNumber !== reportId);
+      localStorage.setItem('ldms_reports', JSON.stringify(updated));
+      return updated;
+    });
+    void deleteRecordFromSupabase('reports', target?.id ?? reportId);
+  };
+
+  const updateReportDemographics = (reportId: string, demographics: {
+    patientName: string;
+    age: number;
+    gender: Gender;
+    mobile: string;
+    parentOrSpouseName?: string;
+    referringDoctorName?: string;
+  }) => {
+    const targetReport = reports.find(r => r.id === reportId);
+    if (!targetReport) return;
+
+    const cleanName = demographics.patientName.trim();
+    const cleanAge = demographics.age !== undefined && !isNaN(Number(demographics.age))
+      ? Number(demographics.age)
+      : targetReport.age;
+    const cleanGender = demographics.gender;
+    const cleanMobile = demographics.mobile.trim();
+
+    const hasParentInput = demographics.parentOrSpouseName !== undefined;
+    const cleanParent = hasParentInput
+      ? (demographics.parentOrSpouseName!.trim() || undefined)
+      : targetReport.parentOrSpouseName;
+
+    const hasDoctorInput = demographics.referringDoctorName !== undefined;
+    const cleanDoctor = hasDoctorInput
+      ? (demographics.referringDoctorName!.trim() || 'Self / General OPD')
+      : targetReport.referringDoctorName;
+
+    const targetPatId = targetReport.patientId;
+    const targetRefUpper = targetReport.patientRef ? targetReport.patientRef.trim().toUpperCase() : '';
+    const targetBookingId = targetReport.bookingId;
+
+    const matchedPatients = patients.filter(p =>
+      (targetPatId && p.id === targetPatId) ||
+      (targetRefUpper && p.refNumber && p.refNumber.trim().toUpperCase() === targetRefUpper)
+    );
+
+    const matchedPatientIds = new Set<string>([
+      ...(targetPatId ? [targetPatId] : []),
+      ...matchedPatients.map(p => p.id)
+    ]);
+
+    const matchedAppointmentIds = new Set<string>(
+      matchedPatients.map(p => p.appointmentId).filter((id): id is string => Boolean(id))
+    );
+
+    const matchedBookingIds = new Set<string>([
+      ...(targetBookingId ? [targetBookingId] : []),
+      ...bookings
+        .filter(b =>
+          matchedPatientIds.has(b.patientId) ||
+          (targetRefUpper && b.patientRef && b.patientRef.trim().toUpperCase() === targetRefUpper)
+        )
+        .map(b => b.id)
+    ]);
+
+    const oldNamesLower = new Set<string>(
+      [targetReport.patientName, ...matchedPatients.map(p => p.name)]
+        .filter(Boolean)
+        .map(n => n.trim().toLowerCase())
+    );
+    const oldMobilesClean = new Set<string>(
+      [targetReport.mobile, ...matchedPatients.map(p => p.mobile)]
+        .filter(Boolean)
+        .map(m => m.replace(/\D/g, '').trim())
+    );
+
+    const matchedDoctorObj = hasDoctorInput && cleanDoctor
+      ? doctors.find(d => d.name.trim().toLowerCase() === cleanDoctor.toLowerCase())
+      : undefined;
+
+    // 1. Update ALL reports belonging to this patient / encounter
+    setReports(prev => {
+      const updated = prev.map(r => {
+        const isSameReport = r.id === reportId;
+        const isSamePatient =
+          matchedPatientIds.has(r.patientId) ||
+          (targetRefUpper && r.patientRef && r.patientRef.trim().toUpperCase() === targetRefUpper);
+        if (isSameReport || isSamePatient) {
+          return {
+            ...r,
+            patientName: cleanName,
+            age: cleanAge,
+            gender: cleanGender,
+            mobile: cleanMobile,
+            ...(hasParentInput ? { parentOrSpouseName: cleanParent } : {}),
+            ...((isSameReport || (targetBookingId && r.bookingId === targetBookingId)) && hasDoctorInput
+              ? { referringDoctorName: cleanDoctor }
+              : {})
+          };
+        }
+        return r;
+      });
+      localStorage.setItem('ldms_reports', JSON.stringify(updated));
+      return updated;
+    });
+
+    // 2. Synchronize Patient Registration & Archive records
+    setPatients(prev => {
+      const updated = prev.map(p => {
+        const isMatch =
+          matchedPatientIds.has(p.id) ||
+          (targetRefUpper && p.refNumber && p.refNumber.trim().toUpperCase() === targetRefUpper);
+        if (isMatch) {
+          return {
+            ...p,
+            name: cleanName,
+            age: cleanAge,
+            gender: cleanGender,
+            mobile: cleanMobile,
+            ...(hasParentInput ? { parentOrSpouseName: cleanParent } : {}),
+            ...(hasDoctorInput
+              ? {
+                  referringDoctorName: cleanDoctor,
+                  referringDoctorId: matchedDoctorObj ? matchedDoctorObj.id : p.referringDoctorId
+                }
+              : {})
+          };
+        }
+        return p;
+      });
+      localStorage.setItem('ldms_patients', JSON.stringify(updated));
+      return updated;
+    });
+
+    // 3. Synchronize ALL linked Billing / Bookings & Analytics Ledger records
+    setBookings(prev => {
+      const updated = prev.map(b => {
+        const isMatch =
+          matchedBookingIds.has(b.id) ||
+          matchedPatientIds.has(b.patientId) ||
+          (targetRefUpper && b.patientRef && b.patientRef.trim().toUpperCase() === targetRefUpper);
+        if (isMatch) {
+          const isSameBooking = targetBookingId ? b.id === targetBookingId : true;
+          return {
+            ...b,
+            patientName: cleanName,
+            patientAge: cleanAge,
+            patientGender: cleanGender,
+            mobile: cleanMobile,
+            ...(isSameBooking && hasDoctorInput
+              ? {
+                  referringDoctorName: cleanDoctor,
+                  referringDoctorId: matchedDoctorObj ? matchedDoctorObj.id : b.referringDoctorId
+                }
+              : {})
+          };
+        }
+        return b;
+      });
+      localStorage.setItem('ldms_bookings', JSON.stringify(updated));
+      return updated;
+    });
+
+    // 4. Synchronize Sample Accessioning & Tested Archive records
+    setSamples(prev => {
+      const updated = prev.map(s => {
+        const isMatch =
+          matchedBookingIds.has(s.bookingId) ||
+          matchedPatientIds.has(s.patientId) ||
+          (targetRefUpper && s.patientRef && s.patientRef.trim().toUpperCase() === targetRefUpper);
+        if (isMatch) {
+          return {
+            ...s,
+            patientName: cleanName
+          };
+        }
+        return s;
+      });
+      localStorage.setItem('ldms_samples', JSON.stringify(updated));
+      return updated;
+    });
+
+    // 5. Synchronize Appointment & Home Collection (Active & Archive) records
+    setAppointments(prev => {
+      const updated = prev.map(a => {
+        const cleanAptMob = a.mobile ? a.mobile.replace(/\D/g, '').trim() : '';
+        const cleanAptName = a.patientName ? a.patientName.trim().toLowerCase() : '';
+        const isMatch =
+          matchedAppointmentIds.has(a.id) ||
+          (a.patientId && matchedPatientIds.has(a.patientId)) ||
+          (oldNamesLower.has(cleanAptName) && oldMobilesClean.has(cleanAptMob));
+        if (isMatch) {
+          return {
+            ...a,
+            patientName: cleanName,
+            age: cleanAge,
+            gender: cleanGender,
+            mobile: cleanMobile,
+            ...(hasParentInput ? { parentOrSpouseName: cleanParent } : {}),
+            ...(hasDoctorInput
+              ? {
+                  referringDoctorName: cleanDoctor,
+                  referringDoctorId: matchedDoctorObj ? matchedDoctorObj.id : a.referringDoctorId
+                }
+              : {})
+          };
+        }
+        return a;
+      });
+      localStorage.setItem('ldms_appointments', JSON.stringify(updated));
+      return updated;
+    });
+
+    // 6. Synchronize SMS Dispatch Logs for matching Patient Ref
+    setDispatchedSms(prev => {
+      const updated = prev.map(sms => {
+        const isMatch = Boolean(targetRefUpper && sms.patientRef && sms.patientRef.trim().toUpperCase() === targetRefUpper);
+        if (isMatch) {
+          return {
+            ...sms,
+            patientName: cleanName,
+            recipientMobile: cleanMobile
+          };
+        }
+        return sms;
+      });
+      localStorage.setItem('ldms_dispatched_sms', JSON.stringify(updated));
+      return updated;
+    });
+  };
+
+  const triggerOutOfStockNotification = (itemName: string, batchNo: string, supplier: string) => {
+    const notif: NotificationItem = {
+      id: `NOTIF-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+      title: 'CRITICAL: Inventory Out of Stock Alert',
+      message: `Warehouse item "${itemName}" (Batch: ${batchNo}) is OUT OF STOCK (0 units remaining). Please place an urgent replenishment order with ${supplier}.`,
+      type: 'CRITICAL',
+      timestamp: new Date().toISOString(),
+      read: false,
+      linkTab: 'inventory'
+    };
+    setNotifications(prev => [notif, ...prev]);
+  };
+
+  const addInventoryItem = (itemData: Omit<InventoryItem, 'id' | 'status'>) => {
+    const isOut = itemData.currentStock <= 0;
+    const isLow = itemData.currentStock <= itemData.minStockAlert;
+    const status: InventoryItem['status'] = isOut ? 'Out of Stock' : (isLow ? 'Low Stock' : 'In Stock');
+
+    const newItem: InventoryItem = {
+      ...itemData,
+      id: `INV-${Date.now().toString().slice(-4)}`,
+      status
+    };
+    setInventory(prev => [newItem, ...prev]);
+
+    if (isOut) {
+      triggerOutOfStockNotification(newItem.name, newItem.batchNumber, newItem.supplierName);
+    }
+  };
+
+  const updateInventoryStock = (id: string, newStock: number) => {
+    const finalStock = Math.max(0, newStock);
+    setInventory(prev => prev.map(item => {
+      if (item.id === id) {
+        const isOut = finalStock <= 0;
+        const isLow = finalStock <= item.minStockAlert;
+        const status: InventoryItem['status'] = isOut ? 'Out of Stock' : (isLow ? 'Low Stock' : 'In Stock');
+
+        if (isOut && item.currentStock > 0) {
+          triggerOutOfStockNotification(item.name, item.batchNumber, item.supplierName);
+        }
+
+        return {
+          ...item,
+          currentStock: finalStock,
+          status
+        };
+      }
+      return item;
+    }));
+  };
+
+  const updateInventoryItem = (id: string, data: Partial<InventoryItem>) => {
+    setInventory(prev => prev.map(item => {
+      if (item.id === id) {
+        const updated = { ...item, ...data };
+        const finalStock = updated.currentStock !== undefined ? Math.max(0, updated.currentStock) : item.currentStock;
+        const alertLimit = updated.minStockAlert !== undefined ? updated.minStockAlert : item.minStockAlert;
+        const isOut = finalStock <= 0;
+        const isLow = finalStock <= alertLimit;
+        updated.currentStock = finalStock;
+        updated.status = isOut ? 'Out of Stock' : (isLow ? 'Low Stock' : 'In Stock');
+
+        if (isOut && item.currentStock > 0) {
+          triggerOutOfStockNotification(updated.name, updated.batchNumber, updated.supplierName);
+        }
+
+        return updated;
+      }
+      return item;
+    }));
+  };
+
+  const deleteInventoryItem = (id: string) => {
+    setInventory(prev => prev.filter(item => item.id !== id));
+  };
+
+  const addEquipment = (eqData: Omit<Equipment, 'id'>) => {
+    const newEq: Equipment = {
+      ...eqData,
+      id: `EQP-${Date.now().toString().slice(-4)}`
+    };
+    setEquipment(prev => [newEq, ...prev]);
+  };
+
+  const updateEquipment = (id: string, eqData: Partial<Equipment>) => {
+    setEquipment(prev => prev.map(e => e.id === id ? { ...e, ...eqData } : e));
+  };
+
+  const deleteEquipment = (id: string) => {
+    setEquipment(prev => prev.filter(e => e.id !== id));
+  };
+
+  const addExpense = (expenseData: Omit<ExpenseRecord, 'id'>) => {
+    const newExp: ExpenseRecord = {
+      ...expenseData,
+      id: `EXP-${Date.now().toString().slice(-4)}`
+    };
+    setExpenses(prev => [newExp, ...prev]);
+  };
+
+  const updateExpense = (id: string, data: Partial<ExpenseRecord>) => {
+    setExpenses(prev => prev.map(e => e.id === id ? { ...e, ...data } : e));
+  };
+
+  const deleteExpense = (id: string) => {
+    setExpenses(prev => prev.filter(e => e.id !== id));
+  };
+
+  const addBulkSalaryVoucher = (voucherData: Omit<BulkSalaryDisbursementVoucher, 'id' | 'createdAt'>) => {
+    const newVoucher: BulkSalaryDisbursementVoucher = {
+      ...voucherData,
+      id: `BSV-${Date.now()}`,
+      createdAt: new Date().toISOString()
+    };
+    setBulkSalaryVouchers(prev => [newVoucher, ...prev]);
+    return newVoucher;
+  };
+
+  const deleteBulkSalaryVoucher = (id: string) => {
+    setBulkSalaryVouchers(prev => prev.filter(v => v.id !== id));
+  };
+
+  const addDoctor = (doctorData: Omit<Doctor, 'id'> & { id?: string }) => {
+    const nextId = doctorData.id?.trim() || `DOC-${100 + doctors.length + 1}`;
+    if (doctors.some(d => d.id.toLowerCase() === nextId.toLowerCase())) {
+      return { success: false, error: `Doctor / Referral Code ${nextId} already exists.` };
+    }
+    const newDoc: Doctor = {
+      ...doctorData,
+      id: nextId,
+      commissionPercent: Number(doctorData.commissionPercent) || 0,
+      totalReferredCount: Number(doctorData.totalReferredCount) || 0,
+      totalRevenueGenerated: Number(doctorData.totalRevenueGenerated) || 0,
+      joinedDate: doctorData.joinedDate || new Date().toISOString().split('T')[0]
+    };
+    setDoctors(prev => [newDoc, ...prev]);
+    return { success: true };
+  };
+
+  const updateDoctor = (id: string, data: Partial<Doctor>) => {
+    setDoctors(prev => prev.map(d => d.id === id ? {
+      ...d,
+      ...data,
+      commissionPercent: data.commissionPercent !== undefined ? Number(data.commissionPercent) : d.commissionPercent
+    } : d));
+  };
+
+  const deleteDoctor = (id: string) => {
+    setDoctors(prev => prev.filter(d => d.id !== id));
+  };
+
+  const addStaffMember = (memberData: Omit<StaffMember, 'id'>) => {
+    if (staff.some(s => s.employeeId.toLowerCase() === memberData.employeeId.toLowerCase())) {
+      return { success: false, error: `Employee ID ${memberData.employeeId} already exists.` };
+    }
+    if (staff.some(s => s.email.toLowerCase() === memberData.email.toLowerCase())) {
+      return { success: false, error: `Login email ${memberData.email} is already in use.` };
+    }
+    const newMember: StaffMember = {
+      ...memberData,
+      signatureUrl: memberData.signatureUrl || DEFAULT_STAFF_SIGNATURES[memberData.role] || '',
+      id: `STF-${Date.now().toString().slice(-4)}`
+    };
+    setStaff(prev => [newMember, ...prev]);
+
+    const notif: NotificationItem = {
+      id: `NOTIF-${Date.now()}`,
+      title: 'New Staff / Admin Account Created',
+      message: `${newMember.name} registered as ${newMember.designation} (${newMember.employeeId}).`,
+      type: 'INFO',
+      timestamp: new Date().toISOString(),
+      read: false,
+      linkTab: 'admin-staff'
+    };
+    setNotifications(prev => [notif, ...prev]);
+
+    return { success: true };
+  };
+
+  const updateStaffMember = (id: string, data: Partial<StaffMember>) => {
+    setStaff(prev => prev.map(s => s.id === id ? { ...s, ...data } : s));
+    if (currentStaffUser?.id === id) {
+      setCurrentStaffUser(prev => prev ? { ...prev, ...data } : null);
+    }
+  };
+
+  const deleteStaffMember = (id: string) => {
+    setStaff(prev => prev.filter(s => s.id !== id));
+  };
+
+  const resetStaffPassword = (id: string, newPassword: string) => {
+    setStaff(prev => prev.map(s => s.id === id ? { ...s, loginPassword: newPassword } : s));
+    if (currentStaffUser?.id === id) {
+      setCurrentStaffUser(prev => prev ? { ...prev, loginPassword: newPassword } : null);
+    }
+  };
+
+  const loginStaffUser = (emailOrMobile: string, pass: string) => {
+    const clean = emailOrMobile.trim().toLowerCase();
+    const cleanMobile = emailOrMobile.replace(/\D/g, '');
+    const user = staff.find(s => 
+      s.email.toLowerCase() === clean || 
+      (cleanMobile.length >= 10 && s.mobile === cleanMobile)
+    );
+
+    if (!user) {
+      return { success: false, error: 'No personnel record found matching this login email or mobile number.' };
+    }
+
+    if (user.active === false) {
+      return { success: false, error: 'This personnel account is currently deactivated. Please contact Super Admin.' };
+    }
+
+    if (user.loginPassword !== pass) {
+      return { success: false, error: 'Incorrect login password. Please check and try again.' };
+    }
+
+    setCurrentStaffUser(user);
+    setCurrentRole(user.role);
+    sessionStorage.setItem('ldms_active_session_staff_id', user.id);
+    sessionStorage.removeItem('ldms_admin_active_tab');
+    localStorage.removeItem('ldms_current_staff_id');
+    return { success: true, staff: user };
+  };
+
+  const logoutStaffUser = () => {
+    setCurrentStaffUser(null);
+    sessionStorage.removeItem('ldms_active_session_staff_id');
+    sessionStorage.removeItem('ldms_admin_active_tab');
+    sessionStorage.setItem('ldms_active_session_staff_id', 'LOGGED_OUT');
+    localStorage.removeItem('ldms_current_staff_id');
+  };
+
+  const refreshData = () => {
+    try {
+      const p = localStorage.getItem('ldms_patients');
+      if (p) setPatients(JSON.parse(p));
+      const d = localStorage.getItem('ldms_doctors');
+      if (d) setDoctors(JSON.parse(d));
+      const b = localStorage.getItem('ldms_bookings');
+      if (b) {
+        const raw: TestBooking[] = JSON.parse(b);
+        setBookings(raw.filter(item => !EXCLUDED_INVOICE_NUMBERS.includes(item.invoiceNumber)));
+      }
+      const s = localStorage.getItem('ldms_samples');
+      if (s) setSamples(JSON.parse(s));
+      const r = localStorage.getItem('ldms_reports');
+      if (r) {
+        const rawReports: DiagnosticReport[] = JSON.parse(r);
+        setReports(rawReports.filter(item => !EXCLUDED_REPORT_IDS.includes(item.id) && !EXCLUDED_REPORT_IDS.includes(item.reportNumber)));
+      }
+      const a = localStorage.getItem('ldms_appointments');
+      if (a) setAppointments(JSON.parse(a));
+      const inv = localStorage.getItem('ldms_inventory');
+      if (inv) setInventory(JSON.parse(inv));
+      const eq = localStorage.getItem('ldms_equipment');
+      if (eq) setEquipment(JSON.parse(eq));
+      const exp = localStorage.getItem('ldms_expenses');
+      if (exp) setExpenses(JSON.parse(exp));
+      const bsv = localStorage.getItem('ldms_bulk_salary_vouchers');
+      if (bsv) setBulkSalaryVouchers(JSON.parse(bsv));
+      const stf = localStorage.getItem('ldms_staff');
+      if (stf) setStaff(JSON.parse(stf));
+      const notif = localStorage.getItem('ldms_notifications');
+      if (notif) setNotifications(JSON.parse(notif));
+      const set = localStorage.getItem('ldms_settings');
+      if (set) {
+        const parsed = JSON.parse(set);
+        setSettings({
+          ...INITIAL_LAB_SETTINGS,
+          ...parsed,
+          enableBookSampleCollection: parsed.enableBookSampleCollection !== undefined ? parsed.enableBookSampleCollection : true,
+          enableDownloadReports: parsed.enableDownloadReports !== undefined ? parsed.enableDownloadReports : true,
+        });
+      }
+    } catch (e) {
+      console.error('Error refreshing LDMS master state:', e);
+    }
+    if (supabaseReadyRef.current) {
+      void pullFromSupabase();
+    }
+  };
+
+  const syncToSupabase = async (): Promise<SupabaseSyncStatus> => {
+    setSupabaseStatus(prev => ({ ...prev, state: 'SYNCING', errorMessage: undefined }));
+    const data = latestDataRef.current;
+    const status = await pushAllPatientDomainDataToSupabase(data);
+    if (status.state === 'CONNECTED') {
+      supabaseReadyRef.current = true;
+      localStorage.setItem('ldms_supabase_connected_once', 'true');
+      syncedJsonRef.current = {
+        patients: JSON.stringify(data.patients),
+        appointments: JSON.stringify(data.appointments),
+        bookings: JSON.stringify(data.bookings),
+        samples: JSON.stringify(data.samples),
+        reports: JSON.stringify(data.reports),
+        dispatched_sms: JSON.stringify(data.dispatchedSms)
+      };
+    }
+    setSupabaseStatus(status);
+    return status;
+  };
+
+  const pullFromSupabase = async (): Promise<SupabaseSyncStatus> => {
+    setSupabaseStatus(prev => ({ ...prev, state: 'SYNCING', errorMessage: undefined }));
+    const res = await fetchAllPatientDomainData();
+    if (res.status.state !== 'CONNECTED') {
+      setSupabaseStatus(res.status);
+      return res.status;
+    }
+
+    const cleanRemotePatients = res.patients.filter(p => !isDummyPatient(p));
+    const cleanRemoteApts = res.appointments.filter(a => !isDummyAppointment(a));
+    const cleanRemoteBookings = res.bookings.filter(
+      b => !EXCLUDED_INVOICE_NUMBERS.includes(b.invoiceNumber) && !isDummyBooking(b)
+    );
+    const cleanRemoteSamples = res.samples.filter(s => !isDummySample(s));
+    const cleanRemoteReports = res.reports.filter(
+      r => !EXCLUDED_REPORT_IDS.includes(r.id) && !EXCLUDED_REPORT_IDS.includes(r.reportNumber) && !isDummyReport(r)
+    );
+
+    const totalRemote =
+      cleanRemotePatients.length +
+      cleanRemoteApts.length +
+      cleanRemoteBookings.length +
+      cleanRemoteSamples.length +
+      cleanRemoteReports.length;
+
+    const localData = latestDataRef.current;
+    const totalLocal =
+      localData.patients.length +
+      localData.appointments.length +
+      localData.bookings.length +
+      localData.samples.length +
+      localData.reports.length;
+
+    if (
+      !supabaseReadyRef.current &&
+      totalRemote === 0 &&
+      res.dispatchedSms.length === 0 &&
+      (totalLocal > 0 || localData.dispatchedSms.length > 0)
+    ) {
+      return await syncToSupabase();
+    }
+
+    syncedJsonRef.current = {
+      patients: JSON.stringify(cleanRemotePatients),
+      appointments: JSON.stringify(cleanRemoteApts),
+      bookings: JSON.stringify(cleanRemoteBookings),
+      samples: JSON.stringify(cleanRemoteSamples),
+      reports: JSON.stringify(cleanRemoteReports),
+      dispatched_sms: JSON.stringify(res.dispatchedSms)
+    };
+
+    supabaseReadyRef.current = true;
+    localStorage.setItem('ldms_supabase_connected_once', 'true');
+
+    setPatients(cleanRemotePatients);
+    setAppointments(cleanRemoteApts);
+    setBookings(cleanRemoteBookings);
+    setSamples(cleanRemoteSamples);
+    setReports(cleanRemoteReports);
+    setDispatchedSms(res.dispatchedSms);
+
+    setSupabaseStatus(res.status);
+    return res.status;
+  };
+
+  const switchStaffUser = (staffId: string) => {
+    const match = staff.find(s => s.id === staffId);
+    if (match && match.active !== false) {
+      setCurrentStaffUser(match);
+      setCurrentRole(match.role);
+      sessionStorage.setItem('ldms_active_session_staff_id', match.id);
+      sessionStorage.removeItem('ldms_admin_active_tab');
+      localStorage.removeItem('ldms_current_staff_id');
+    }
+  };
+
+  const updateSettings = (newSettings: Partial<LabSettings>) => {
+    setSettings(prev => ({ ...prev, ...newSettings }));
+  };
+
+  const markNotificationRead = (id: string) => {
+    setNotifications(prev => prev.map(n => n.id === id ? { ...n, read: true } : n));
+  };
+
+  const clearAllNotifications = () => {
+    setNotifications(prev => {
+      const updated = prev.map(n => ({ ...n, read: true }));
+      localStorage.setItem('ldms_notifications', JSON.stringify(updated));
+      return updated;
+    });
+  };
+
+  const deleteNotification = (id: string) => {
+    setNotifications(prev => {
+      const updated = prev.filter(n => n.id !== id);
+      localStorage.setItem('ldms_notifications', JSON.stringify(updated));
+      return updated;
+    });
+  };
+
+  const deleteNotifications = (ids: string[]) => {
+    const idsSet = new Set(ids);
+    setNotifications(prev => {
+      const updated = prev.filter(n => !idsSet.has(n.id));
+      localStorage.setItem('ldms_notifications', JSON.stringify(updated));
+      return updated;
+    });
+  };
+
+  const deleteAllNotifications = () => {
+    setNotifications([]);
+    localStorage.setItem('ldms_notifications', JSON.stringify([]));
+  };
+
+  const deleteReadNotifications = () => {
+    setNotifications(prev => {
+      const updated = prev.filter(n => !n.read);
+      localStorage.setItem('ldms_notifications', JSON.stringify(updated));
+      return updated;
+    });
+  };
+
+  const updateSmsGatewaySettings = (newSettings: Partial<SmsGatewaySettings>) => {
+    setSmsGatewaySettings(prev => ({ ...prev, ...newSettings }));
+  };
+
+  const dismissLatestSms = () => {
+    setLatestDispatchedSms(null);
+  };
+
+  const clearSmsLogs = () => {
+    setDispatchedSms([]);
+    localStorage.removeItem('ldms_dispatched_sms');
+  };
+
+  const sendManualSms = async (mobile: string, message: string) => {
+    const res = await sendDirectSms({
+      recipientMobile: mobile,
+      customMessage: message,
+      gatewaySettings: smsGatewaySettings,
+      labName: settings.labName
+    });
+
+    setDispatchedSms(prev => [res.record, ...prev]);
+    return { success: res.success, message: res.message };
+  };
+
+  // Real Patient Portal OTP Generation & SMS Forwarding
+  const requestOtp = async (identifier: string) => {
+    const clean = identifier.trim();
+    // Identifier can be either 10-digit mobile or Reference Number (e.g. GC-2026-8812)
+    const patient = patients.find(p => 
+      p.mobile === clean || 
+      p.refNumber.toLowerCase() === clean.toLowerCase() ||
+      p.id.toLowerCase() === clean.toLowerCase()
+    );
+
+    if (!patient) {
+      return {
+        success: false,
+        message: 'No patient record found matching this Reference Number or Mobile Number. Please verify your receipt or contact the laboratory.'
+      };
+    }
+
+    // Generate real cryptographic 6-digit random OTP
+    const realOtp = generateCryptographicOtp(6);
+    const masked = `${patient.mobile.slice(0, 2)}******${patient.mobile.slice(-2)}`;
+
+    // Store active session valid for 5 minutes with 3 security attempts
+    const session: ActiveOtpSession = {
+      identifier: clean,
+      patientId: patient.id,
+      patientName: patient.name,
+      mobile: patient.mobile,
+      otpCode: realOtp,
+      createdAt: Date.now(),
+      expiresAt: Date.now() + 5 * 60 * 1000,
+      attemptsLeft: 3
+    };
+
+    setActiveOtpSessions(prev => ({
+      ...prev,
+      [clean.toLowerCase()]: session,
+      [patient.mobile]: session,
+      [patient.refNumber.toLowerCase()]: session
+    }));
+
+    // Dispatch SMS via configured gateway (Fast2SMS / Twilio / Webhook / Simulator)
+    const smsRecord = await dispatchOtpSms({
+      recipientMobile: patient.mobile,
+      patientName: patient.name,
+      patientRef: patient.refNumber,
+      otpCode: realOtp,
+      gatewaySettings: smsGatewaySettings,
+      labName: settings.labName
+    });
+
+    // Save to dispatched SMS logs
+    setDispatchedSms(prev => [smsRecord, ...prev]);
+
+    // Forward to mobile message section & trigger live notification toast
+    setLatestDispatchedSms(smsRecord);
+
+    return {
+      success: true,
+      message: `A genuine 6-digit verification code has been dispatched via SMS to your registered mobile (+91 ${masked}).`,
+      maskedMobile: masked,
+      patient,
+      otpCode: realOtp,
+      smsRecord
+    };
+  };
+
+  const verifyOtp = (identifier: string, enteredOtp: string) => {
+    const clean = identifier.trim();
+    const patient = patients.find(p => 
+      p.mobile === clean || 
+      p.refNumber.toLowerCase() === clean.toLowerCase() ||
+      p.id.toLowerCase() === clean.toLowerCase()
+    );
+
+    if (!patient) {
+      return { success: false, error: 'Patient verification failed. Record not located.' };
+    }
+
+    const session = activeOtpSessions[clean.toLowerCase()] || 
+                    activeOtpSessions[patient.mobile] || 
+                    activeOtpSessions[patient.refNumber.toLowerCase()];
+
+    if (!session) {
+      return { 
+        success: false, 
+        error: 'No active OTP verification code found. Please request a new verification code.' 
+      };
+    }
+
+    if (Date.now() > session.expiresAt) {
+      return { 
+        success: false, 
+        error: 'This verification code has expired (5-minute security limit). Please request a new OTP.' 
+      };
+    }
+
+    if (session.attemptsLeft <= 0) {
+      return { 
+        success: false, 
+        error: 'Maximum verification attempts exceeded. For patient data privacy, this OTP has been blocked. Please request a new code.' 
+      };
+    }
+
+    const enteredClean = enteredOtp.trim();
+    if (enteredClean === session.otpCode) {
+      // Authenticated successfully! Locate patient's reports
+      const patientReports = reports.filter(r => r.patientId === patient.id || r.patientRef === patient.refNumber);
+      
+      // Clean up session
+      setActiveOtpSessions(prev => {
+        const copy = { ...prev };
+        delete copy[clean.toLowerCase()];
+        delete copy[patient.mobile];
+        delete copy[patient.refNumber.toLowerCase()];
+        return copy;
+      });
+
+      // Audit notification
+      const notif: NotificationItem = {
+        id: `NOTIF-${Date.now()}`,
+        title: 'Patient Portal OTP Authenticated',
+        message: `${patient.name} (${patient.refNumber}) verified identity via Mobile SMS OTP and accessed reports.`,
+        type: 'REPORT',
+        timestamp: new Date().toISOString(),
+        read: false,
+        linkTab: 'reports'
+      };
+      setNotifications(prev => [notif, ...prev]);
+
+      return {
+        success: true,
+        patient,
+        reports: patientReports
+      };
+    } else {
+      session.attemptsLeft -= 1;
+      setActiveOtpSessions(prev => ({
+        ...prev,
+        [clean.toLowerCase()]: { ...session },
+        [patient.mobile]: { ...session },
+        [patient.refNumber.toLowerCase()]: { ...session }
+      }));
+
+      const remainingMsg = session.attemptsLeft > 0 
+        ? `${session.attemptsLeft} attempt(s) remaining.` 
+        : 'This OTP has been invalidated for security. Please request a new code.';
+
+      return {
+        success: false,
+        error: `Incorrect OTP entered. ${remainingMsg}`
+      };
+    }
+  };
+
+  const resetAllData = () => {
+    localStorage.removeItem('ldms_patients');
+    localStorage.removeItem('ldms_doctors');
+    localStorage.removeItem('ldms_tests');
+    localStorage.removeItem('ldms_packages');
+    localStorage.removeItem('ldms_bookings');
+    localStorage.removeItem('ldms_samples');
+    localStorage.removeItem('ldms_reports');
+    localStorage.removeItem('ldms_appointments');
+    localStorage.removeItem('ldms_inventory');
+    localStorage.removeItem('ldms_equipment');
+    localStorage.removeItem('ldms_expenses');
+    localStorage.removeItem('ldms_bulk_salary_vouchers');
+    localStorage.removeItem('ldms_staff');
+    localStorage.removeItem('ldms_notifications');
+    localStorage.removeItem('ldms_settings');
+    localStorage.removeItem('ldms_current_staff_id');
+    sessionStorage.removeItem('ldms_active_session_staff_id');
+
+    setPatients(INITIAL_PATIENTS);
+    setDoctors(INITIAL_DOCTORS);
+    setTests(INITIAL_TESTS);
+    setPackages(INITIAL_PACKAGES);
+    setBookings(INITIAL_BOOKINGS);
+    setSamples(INITIAL_SAMPLES);
+    setReports(INITIAL_REPORTS.filter(r => !EXCLUDED_REPORT_IDS.includes(r.id) && !EXCLUDED_REPORT_IDS.includes(r.reportNumber)));
+    setAppointments(INITIAL_APPOINTMENTS);
+    setInventory(INITIAL_INVENTORY);
+    setEquipment(INITIAL_EQUIPMENT);
+    setExpenses(INITIAL_EXPENSES);
+    setBulkSalaryVouchers(INITIAL_BULK_SALARY_VOUCHERS);
+    setStaff(INITIAL_STAFF);
+    setNotifications(INITIAL_NOTIFICATIONS);
+    setSettings(INITIAL_LAB_SETTINGS);
+    setCurrentStaffUser(null);
+  };
+
+  return (
+    <LabContext.Provider
+      value={{
+        currentRole,
+        setCurrentRole,
+        currentStaffUser,
+        loginStaffUser,
+        logoutStaffUser,
+        switchStaffUser,
+        patients,
+        doctors,
+        tests,
+        packages,
+        bookings,
+        samples,
+        reports,
+        appointments,
+        inventory,
+        equipment,
+        expenses,
+        bulkSalaryVouchers,
+        staff,
+        notifications,
+        settings,
+        dispatchedSms,
+        smsGatewaySettings,
+        latestDispatchedSms,
+        activeOtpSessions,
+
+        addPatient,
+        updatePatient,
+        deletePatient,
+        addAppointment,
+        updateAppointment,
+        deleteAppointment,
+        updateAppointmentStatus,
+        addTest,
+        updateTest,
+        deleteTest,
+        addPackage,
+        updatePackage,
+        deletePackage,
+        createBooking,
+        updateBooking,
+        deleteBooking,
+        payDueBalance,
+        updateSampleStatus,
+        addSample,
+        updateSample,
+        deleteSample,
+        saveResultsDraft,
+        submitForVerification,
+        verifyAndPublishReport,
+        rejectReport,
+        sendBackForCorrection,
+        recordReportDownload,
+        deleteReport,
+        updateReportDemographics,
+        addInventoryItem,
+        updateInventoryStock,
+        updateInventoryItem,
+        deleteInventoryItem,
+        addEquipment,
+        updateEquipment,
+        deleteEquipment,
+        addExpense,
+        updateExpense,
+        deleteExpense,
+        addBulkSalaryVoucher,
+        deleteBulkSalaryVoucher,
+        addDoctor,
+        updateDoctor,
+        deleteDoctor,
+        addStaffMember,
+        updateStaffMember,
+        deleteStaffMember,
+        resetStaffPassword,
+        updateSettings,
+        markNotificationRead,
+        clearAllNotifications,
+        deleteNotification,
+        deleteNotifications,
+        deleteAllNotifications,
+        deleteReadNotifications,
+        requestOtp,
+        verifyOtp,
+        updateSmsGatewaySettings,
+        dismissLatestSms,
+        clearSmsLogs,
+        sendManualSms,
+        refreshData,
+        resetAllData,
+        supabaseStatus,
+        syncToSupabase,
+        pullFromSupabase
+      }}
+    >
+      {children}
+    </LabContext.Provider>
+  );
+};
+
+export const useLab = () => {
+  const context = useContext(LabContext);
+  if (!context) {
+    throw new Error('useLab must be used within a LabProvider');
+  }
+  return context;
+};
