@@ -26,7 +26,8 @@ import {
   Sliders,
   ChevronLeft,
   ChevronRight,
-  ChevronDown
+  ChevronDown,
+  Lock
 } from 'lucide-react';
 
 export const ResultEntry: React.FC = () => {
@@ -472,18 +473,16 @@ export const ResultEntry: React.FC = () => {
   };
 
   const handleSaveDraft = () => {
-    if (!activeReport || activeReport.status === 'PUBLISHED') return;
+    if (!activeReport || isReportLocked) return;
     saveResultsDraft(activeReport.id, editingGroups, clinicalRemarks, interpretation);
     setStatusNotice({
       type: 'success',
-      msg: activeReport.status === 'AWAITING_VERIFICATION'
-        ? 'Updated submitted values while keeping report in Pathologist Verification queue.'
-        : 'Results draft saved successfully with all updated tables and parameters.'
+      msg: 'Results draft saved successfully with all updated tables and parameters.'
     });
   };
 
   const executeSubmitVerification = () => {
-    if (!activeReport || activeReport.status === 'PUBLISHED') return;
+    if (!activeReport || isReportLocked) return;
     const hasCritical = editingGroups.some(g =>
       g.parameters.some(p => p.flag === 'CRITICAL_HIGH' || p.flag === 'CRITICAL_LOW')
     );
@@ -523,7 +522,7 @@ export const ResultEntry: React.FC = () => {
   };
 
   const handleSubmitVerification = () => {
-    if (!activeReport || activeReport.status === 'PUBLISHED') return;
+    if (!activeReport || isReportLocked) return;
     const hasAnyObserved = editingGroups.some(g =>
       g.parameters.some(p => String(p.observedValue || '').trim().length > 0)
     );
@@ -561,7 +560,9 @@ export const ResultEntry: React.FC = () => {
   const worklistStartIndex = (safeWorklistPage - 1) * worklistPageSize;
   const worklistEndIndex = Math.min(worklistStartIndex + worklistPageSize, totalWorklistEntries);
   const paginatedReports = filteredReports.slice(worklistStartIndex, worklistEndIndex);
+  const isSubmittedLocked = activeReport?.status === 'AWAITING_VERIFICATION';
   const isPublishedReadOnly = activeReport?.status === 'PUBLISHED';
+  const isReportLocked = isSubmittedLocked || isPublishedReadOnly;
 
   const catalogFilteredTests = tests.filter(t => {
     const q = catalogTestSearch.trim().toLowerCase();
@@ -872,10 +873,10 @@ export const ResultEntry: React.FC = () => {
                   {/* User's Red Box Section: "Add New Table" Section Button */}
                   <button
                     type="button"
-                    disabled={isPublishedReadOnly}
+                    disabled={isReportLocked}
                     onClick={() => setAddTableModalOpen(true)}
                     className="flex items-center gap-1.5 px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-45 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer"
-                    title={isPublishedReadOnly ? 'Published reports are locked against modification' : 'Add a new diagnostic investigation table to this report'}
+                    title={isReportLocked ? 'This report is locked after submission' : 'Add a new diagnostic investigation table to this report'}
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>Add New Table</span>
@@ -883,7 +884,14 @@ export const ResultEntry: React.FC = () => {
                 </div>
               </div>
 
-              {/* Verified & Published Read-Only Lock Notice */}
+              {/* Submitted / Published Lock Notice */}
+              {isSubmittedLocked && (
+                <div className="bg-purple-50 border border-purple-300 rounded-xl p-3.5 flex items-center gap-2.5 text-xs text-purple-900 font-semibold">
+                  <Lock className="w-4 h-4 text-purple-600 shrink-0" />
+                  <span>Submitted &amp; Locked: This patient&apos;s report has been sent to the Consultant Pathologist Verification Station. Editing and re-submission are locked unless returned for correction by the Pathologist.</span>
+                </div>
+              )}
+
               {isPublishedReadOnly && (
                 <div className="bg-emerald-50 border border-emerald-300 rounded-xl p-3.5 flex items-center gap-2.5 text-xs text-emerald-900 font-semibold">
                   <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -980,7 +988,7 @@ export const ResultEntry: React.FC = () => {
                               </span>
                               <button
                                 type="button"
-                                disabled={isPublishedReadOnly}
+                                disabled={isReportLocked}
                                 onClick={() => handleStartEditTitle(gIdx, group)}
                                 className="p-1 hover:bg-slate-200 disabled:opacity-40 disabled:cursor-not-allowed rounded text-slate-500 hover:text-blue-700 transition cursor-pointer"
                                 title="Edit Table Title & Category"
@@ -994,7 +1002,7 @@ export const ResultEntry: React.FC = () => {
                             {/* Toggle Structure Edit Mode for this table */}
                             <button
                               type="button"
-                              disabled={isPublishedReadOnly}
+                              disabled={isReportLocked}
                               onClick={() => toggleGroupEditable(gIdx)}
                               className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1 border ${
                                 isGroupEditable
@@ -1010,7 +1018,7 @@ export const ResultEntry: React.FC = () => {
                             {/* Add Parameter Row button */}
                             <button
                               type="button"
-                              disabled={isPublishedReadOnly}
+                              disabled={isReportLocked}
                               onClick={() => handleAddParameter(gIdx)}
                               className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-40 disabled:cursor-not-allowed text-emerald-800 border border-emerald-300 rounded-lg text-[11px] font-semibold transition cursor-pointer flex items-center gap-1"
                               title="Add new parameter row to this table"
@@ -1022,7 +1030,7 @@ export const ResultEntry: React.FC = () => {
                             {/* Delete Table button */}
                             <button
                               type="button"
-                              disabled={isPublishedReadOnly}
+                              disabled={isReportLocked}
                               onClick={() => handleDeleteGroup(gIdx)}
                               className="p-1 bg-red-50 hover:bg-red-100 disabled:opacity-40 disabled:cursor-not-allowed text-red-700 border border-red-200 rounded-lg transition cursor-pointer"
                               title="Delete this entire table"
@@ -1094,11 +1102,11 @@ export const ResultEntry: React.FC = () => {
                                         )}
                                       </td>
 
-                                      {/* Observed Value (Always editable unless report is Published) */}
+                                      {/* Observed Value (Editable unless submitted/published locked) */}
                                       <td className="py-2 px-3">
                                         <input
                                           type="text"
-                                          disabled={isPublishedReadOnly}
+                                          disabled={isReportLocked}
                                           value={param.observedValue}
                                           onChange={(e) => handleValueChange(gIdx, pIdx, e.target.value)}
                                           placeholder="Enter value"
@@ -1145,7 +1153,7 @@ export const ResultEntry: React.FC = () => {
                                       <td className="py-2.5 px-3 text-center">
                                         <div className="relative inline-flex items-center">
                                           <select
-                                            disabled={isPublishedReadOnly}
+                                            disabled={isReportLocked}
                                             value={param.flag}
                                             onChange={(e) => handleFlagChange(gIdx, pIdx, e.target.value as ResultFlag)}
                                             className={`appearance-none pl-2.5 pr-6 py-1 rounded-md text-[10px] font-bold border cursor-pointer disabled:opacity-75 disabled:cursor-not-allowed outline-none transition shadow-2xs font-mono uppercase ${
@@ -1216,7 +1224,7 @@ export const ResultEntry: React.FC = () => {
                   <label className="block font-semibold text-slate-700 mb-1">Technician Findings / Remarks</label>
                   <textarea
                     rows={3}
-                    disabled={isPublishedReadOnly}
+                    disabled={isReportLocked}
                     value={clinicalRemarks}
                     onChange={(e) => setClinicalRemarks(e.target.value)}
                     placeholder="e.g. Mildly hemolyzed or repeated on dilution"
@@ -1227,7 +1235,7 @@ export const ResultEntry: React.FC = () => {
                   <label className="block font-semibold text-slate-700 mb-1">Suggested Clinical Interpretation</label>
                   <textarea
                     rows={3}
-                    disabled={isPublishedReadOnly}
+                    disabled={isReportLocked}
                     value={interpretation}
                     onChange={(e) => setInterpretation(e.target.value)}
                     placeholder="Diagnostic interpretation for the pathologist review"
@@ -1241,13 +1249,13 @@ export const ResultEntry: React.FC = () => {
                 <div className="text-[11px] text-slate-500">
                   {activeReport.status === 'AWAITING_VERIFICATION' ? (
                     <span className="text-purple-700 font-semibold flex items-center gap-1.5">
-                      <Clock className="w-4 h-4 text-purple-600 animate-pulse" />
-                      <span>Transferred to Consultant Pathologist Verification Station</span>
+                      <Lock className="w-4 h-4 text-purple-600" />
+                      <span>Transferred to Consultant Pathologist Verification Station (Locked)</span>
                     </span>
                   ) : activeReport.status === 'PUBLISHED' ? (
                     <span className="text-emerald-700 font-semibold flex items-center gap-1.5">
                       <CheckCircle className="w-4 h-4 text-emerald-600" />
-                      <span>Verified &amp; Published by Consultant Pathologist</span>
+                      <span>Verified &amp; Published by Consultant Pathologist (Locked)</span>
                     </span>
                   ) : (
                     <span>Sample tested &bull; Click submit to move to Pathologist Station</span>
@@ -1255,22 +1263,35 @@ export const ResultEntry: React.FC = () => {
                 </div>
 
                 <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    disabled={isPublishedReadOnly}
-                    onClick={handleSaveDraft}
-                    className="px-4 py-2 border border-slate-300 hover:bg-slate-50 disabled:opacity-45 disabled:cursor-not-allowed text-slate-700 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
-                  >
-                    <Save className="w-4 h-4" /> {activeReport.status === 'AWAITING_VERIFICATION' ? 'Update Submitted' : 'Save as Draft'}
-                  </button>
+                  {!isReportLocked && (
+                    <button
+                      type="button"
+                      onClick={handleSaveDraft}
+                      className="px-4 py-2 border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+                    >
+                      <Save className="w-4 h-4" /> Save as Draft
+                    </button>
+                  )}
 
                   <button
                     type="button"
-                    disabled={isPublishedReadOnly}
+                    disabled={isReportLocked}
                     onClick={handleSubmitVerification}
-                    className="px-5 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-45 disabled:cursor-not-allowed text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow-md shadow-blue-500/20 transition cursor-pointer"
+                    className={`px-5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition ${
+                      isReportLocked
+                        ? 'bg-slate-200 text-slate-500 border border-slate-300 cursor-not-allowed shadow-none'
+                        : 'bg-blue-600 hover:bg-blue-700 text-white shadow-md shadow-blue-500/20 cursor-pointer'
+                    }`}
                   >
-                    <Send className="w-4 h-4" /> Submit for Pathologist Verification
+                    {isReportLocked ? (
+                      <>
+                        <Lock className="w-4 h-4" /> {isPublishedReadOnly ? 'Verified & Locked' : 'Submitted & Locked'}
+                      </>
+                    ) : (
+                      <>
+                        <Send className="w-4 h-4" /> Submit for Pathologist Verification
+                      </>
+                    )}
                   </button>
                 </div>
               </div>

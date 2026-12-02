@@ -1384,13 +1384,13 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setReports(prev => {
       const updated: DiagnosticReport[] = prev.map(r => {
         if (r.id === reportId) {
-          if (r.status === 'PUBLISHED') return r;
+          if (r.status === 'PUBLISHED' || r.status === 'AWAITING_VERIFICATION') return r;
           return {
             ...r,
             testGroups,
             clinicalRemarks: remarks,
             interpretation,
-            status: r.status === 'AWAITING_VERIFICATION' ? ('AWAITING_VERIFICATION' as const) : ('UNDER_PROCESSING' as const)
+            status: 'UNDER_PROCESSING' as const
           };
         }
         return r;
@@ -1401,16 +1401,17 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const submitForVerification = (reportId: string, testGroups: TestResultGroup[], remarks: string, interpretation: string) => {
+    const rpt = reports.find(r => r.id === reportId);
+    if (!rpt || rpt.status === 'PUBLISHED' || rpt.status === 'AWAITING_VERIFICATION') return;
+
     const technician = staff.find(s => s.role === 'TECHNICIAN' || (currentStaffUser && s.id === currentStaffUser.id)) || currentStaffUser;
     const techName = currentStaffUser?.name || technician?.name || 'Ramesh Patel, DMLT';
     const techSig = currentStaffUser?.signatureUrl || technician?.signatureUrl || DEFAULT_STAFF_SIGNATURES.TECHNICIAN;
 
-    const rpt = reports.find(r => r.id === reportId);
-
     setReports(prev => {
       const updated = prev.map(r => {
         if (r.id === reportId) {
-          if (r.status === 'PUBLISHED') return r;
+          if (r.status === 'PUBLISHED' || r.status === 'AWAITING_VERIFICATION') return r;
           return {
             ...r,
             testGroups,
