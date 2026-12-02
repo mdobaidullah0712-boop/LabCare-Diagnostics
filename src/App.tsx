@@ -1,43 +1,42 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import { LabProvider, useLab } from './context/LabContext';
 import { PatientNavbar } from './components/patient-portal/PatientNavbar';
 import { PatientHome } from './components/patient-portal/PatientHome';
 import { BookHomeCollectionModal } from './components/patient-portal/BookHomeCollectionModal';
 import { AdminSidebar } from './components/admin/AdminSidebar';
 import { AdminHeader } from './components/admin/AdminHeader';
-import { DashboardOverview } from './components/admin/DashboardOverview';
-import { PatientManagement } from './components/admin/PatientManagement';
-import { AppointmentManagement } from './components/admin/AppointmentManagement';
-import { TestCatalogManagement } from './components/admin/TestCatalogManagement';
-import { PackageManagement } from './components/admin/PackageManagement';
-import { TestBookingBilling } from './components/admin/TestBookingBilling';
-import { SampleCollectionTracking } from './components/admin/SampleCollectionTracking';
-import { ResultEntry } from './components/admin/ResultEntry';
-import { PathologistVerification } from './components/admin/PathologistVerification';
-import { ReportsManagement } from './components/admin/ReportsManagement';
-import { DoctorsReferrals } from './components/admin/DoctorsReferrals';
-import { AdminStaffManagement } from './components/admin/AdminStaffManagement';
-import { SalaryManagement } from './components/admin/SalaryManagement';
-import { InventoryManagement } from './components/admin/InventoryManagement';
-import { EquipmentManagement } from './components/admin/EquipmentManagement';
-import { AccountsExpenses } from './components/admin/AccountsExpenses';
-import { AnalyticsReporting } from './components/admin/AnalyticsReporting';
-import { NotificationCenter } from './components/admin/NotificationCenter';
-import { SystemSettings } from './components/admin/SystemSettings';
 import { AdminLoginScreen } from './components/admin/AdminLoginScreen';
 import { PortalLinksModal } from './components/common/PortalLinksModal';
+import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { canAccessTab, getRoleDefaultTab } from './utils/rbac';
-import { 
-  ShieldCheck, 
-  ShieldAlert,
-  Activity, 
-  Smartphone, 
-  Share2, 
-  Copy, 
-  Check, 
-  ExternalLink,
-  QrCode
-} from 'lucide-react';
+import { ShieldAlert, RotateCw } from 'lucide-react';
+
+// Code-split admin modules so public Patient Portal & initial renders stay fast and smooth
+const DashboardOverview = React.lazy(() => import('./components/admin/DashboardOverview').then(m => ({ default: m.DashboardOverview })));
+const AppointmentManagement = React.lazy(() => import('./components/admin/AppointmentManagement').then(m => ({ default: m.AppointmentManagement })));
+const TestCatalogManagement = React.lazy(() => import('./components/admin/TestCatalogManagement').then(m => ({ default: m.TestCatalogManagement })));
+const PackageManagement = React.lazy(() => import('./components/admin/PackageManagement').then(m => ({ default: m.PackageManagement })));
+const TestBookingBilling = React.lazy(() => import('./components/admin/TestBookingBilling').then(m => ({ default: m.TestBookingBilling })));
+const SampleCollectionTracking = React.lazy(() => import('./components/admin/SampleCollectionTracking').then(m => ({ default: m.SampleCollectionTracking })));
+const ResultEntry = React.lazy(() => import('./components/admin/ResultEntry').then(m => ({ default: m.ResultEntry })));
+const PathologistVerification = React.lazy(() => import('./components/admin/PathologistVerification').then(m => ({ default: m.PathologistVerification })));
+const ReportsManagement = React.lazy(() => import('./components/admin/ReportsManagement').then(m => ({ default: m.ReportsManagement })));
+const DoctorsReferrals = React.lazy(() => import('./components/admin/DoctorsReferrals').then(m => ({ default: m.DoctorsReferrals })));
+const AdminStaffManagement = React.lazy(() => import('./components/admin/AdminStaffManagement').then(m => ({ default: m.AdminStaffManagement })));
+const SalaryManagement = React.lazy(() => import('./components/admin/SalaryManagement').then(m => ({ default: m.SalaryManagement })));
+const InventoryManagement = React.lazy(() => import('./components/admin/InventoryManagement').then(m => ({ default: m.InventoryManagement })));
+const EquipmentManagement = React.lazy(() => import('./components/admin/EquipmentManagement').then(m => ({ default: m.EquipmentManagement })));
+const AccountsExpenses = React.lazy(() => import('./components/admin/AccountsExpenses').then(m => ({ default: m.AccountsExpenses })));
+const AnalyticsReporting = React.lazy(() => import('./components/admin/AnalyticsReporting').then(m => ({ default: m.AnalyticsReporting })));
+const NotificationCenter = React.lazy(() => import('./components/admin/NotificationCenter').then(m => ({ default: m.NotificationCenter })));
+const SystemSettings = React.lazy(() => import('./components/admin/SystemSettings').then(m => ({ default: m.SystemSettings })));
+
+const normalizeAdminTab = (rawTab: string): string => {
+  if (rawTab === 'patients') return 'appointments';
+  if (rawTab === 'billing') return 'booking';
+  if (rawTab === 'results') return 'result-entry';
+  return rawTab;
+};
 
 // Helper to determine portal from URL parameters, pathname, hash, or subdomain
 const detectPortalFromUrl = (): 'PATIENT_PORTAL' | 'ADMIN_PORTAL' => {
@@ -83,7 +82,6 @@ const MainAppContent: React.FC = () => {
   // Active Application: 'PATIENT_PORTAL' or 'ADMIN_PORTAL'
   const [activePortal, setActivePortal] = useState<'PATIENT_PORTAL' | 'ADMIN_PORTAL'>(detectPortalFromUrl);
   const [portalLinksModalOpen, setPortalLinksModalOpen] = useState(false);
-  const [copiedLink, setCopiedLink] = useState<string | null>(null);
 
   // Patient Portal Navigation State
   const [patientSection, setPatientSection] = useState('home');
@@ -93,7 +91,12 @@ const MainAppContent: React.FC = () => {
   const [adminActiveTab, setAdminActiveTab] = useState(() => {
     if (typeof window !== 'undefined') {
       const saved = sessionStorage.getItem('ldms_admin_active_tab');
-      if (saved && saved !== 'workflow') return saved;
+      if (saved && saved !== 'workflow') {
+        if (saved === 'patients') {
+          sessionStorage.setItem('ldms_appointments_subtab', 'PATIENT_MANAGEMENT');
+        }
+        return normalizeAdminTab(saved);
+      }
     }
     return 'dashboard';
   });
@@ -114,7 +117,14 @@ const MainAppContent: React.FC = () => {
     }
   }, [userRole, adminActiveTab]);
 
-  const handleAdminNavigate = (targetTab: string) => {
+  const handleAdminNavigate = (requestedTab: string) => {
+    if (requestedTab === 'patients') {
+      try {
+        sessionStorage.setItem('ldms_appointments_subtab', 'PATIENT_MANAGEMENT');
+        window.dispatchEvent(new CustomEvent('ldms:appointments-subtab', { detail: 'PATIENT_MANAGEMENT' }));
+      } catch {}
+    }
+    const targetTab = normalizeAdminTab(requestedTab);
     if (canAccessTab(userRole, targetTab)) {
       setAdminActiveTab(targetTab);
     } else {
@@ -171,7 +181,11 @@ const MainAppContent: React.FC = () => {
     let lastActivityTime = Date.now();
 
     const updateActivity = () => {
-      lastActivityTime = Date.now();
+      const now = Date.now();
+      lastActivityTime = now;
+      try {
+        sessionStorage.setItem('ldms_last_activity_ts', String(now));
+      } catch {}
     };
 
     // User activity events across the application
@@ -186,7 +200,7 @@ const MainAppContent: React.FC = () => {
     ];
 
     // Throttle event handling (update at most once per second)
-    let throttleTimeout: any = null;
+    let throttleTimeout: ReturnType<typeof setTimeout> | null = null;
     const throttledHandler = () => {
       if (!throttleTimeout) {
         throttleTimeout = setTimeout(() => {
@@ -240,16 +254,6 @@ const MainAppContent: React.FC = () => {
       clearInterval(checkInterval);
     };
   }, [currentStaffUser, settings.sessionTimeoutMinutes, logoutStaffUser]);
-
-  // Quick copy link helper
-  const handleCopyLink = (urlPath: string, key: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    e.preventDefault();
-    const fullUrl = `${window.location.origin}${urlPath}`;
-    navigator.clipboard.writeText(fullUrl);
-    setCopiedLink(key);
-    setTimeout(() => setCopiedLink(null), 2000);
-  };
 
   return (
     <div className={`bg-slate-50 font-sans text-slate-800 flex flex-col ${
@@ -325,10 +329,20 @@ const MainAppContent: React.FC = () => {
                   </button>
                 </div>
               ) : (
-                <>
+                <Suspense
+                  fallback={
+                    <div className="p-10 flex items-center justify-center">
+                      <div className="bg-white border border-slate-200 rounded-2xl px-6 py-4 shadow-xs flex items-center gap-3 text-xs font-semibold text-slate-600">
+                        <RotateCw className="w-4 h-4 text-blue-600 animate-spin" />
+                        <span>Loading module securely...</span>
+                      </div>
+                    </div>
+                  }
+                >
                   {adminActiveTab === 'dashboard' && <DashboardOverview onNavigate={handleAdminNavigate} />}
-                  {adminActiveTab === 'patients' && <PatientManagement onNavigate={handleAdminNavigate} />}
-                  {adminActiveTab === 'appointments' && <AppointmentManagement onNavigate={handleAdminNavigate} />}
+                  {(adminActiveTab === 'appointments' || adminActiveTab === 'patients') && (
+                    <AppointmentManagement onNavigate={handleAdminNavigate} />
+                  )}
                   {adminActiveTab === 'tests' && <TestCatalogManagement />}
                   {adminActiveTab === 'packages' && <PackageManagement />}
                   {adminActiveTab === 'booking' && <TestBookingBilling onNavigate={handleAdminNavigate} />}
@@ -345,7 +359,7 @@ const MainAppContent: React.FC = () => {
                   {adminActiveTab === 'analytics' && <AnalyticsReporting />}
                   {adminActiveTab === 'notifications' && <NotificationCenter onNavigate={handleAdminNavigate} />}
                   {adminActiveTab === 'settings' && <SystemSettings />}
-                </>
+                </Suspense>
               )}
             </main>
           </div>
@@ -366,9 +380,13 @@ const MainAppContent: React.FC = () => {
 
 export function App() {
   return (
-    <LabProvider>
-      <MainAppContent />
-    </LabProvider>
+    <ErrorBoundary>
+      <LabProvider>
+        <ErrorBoundary>
+          <MainAppContent />
+        </ErrorBoundary>
+      </LabProvider>
+    </ErrorBoundary>
   );
 }
 

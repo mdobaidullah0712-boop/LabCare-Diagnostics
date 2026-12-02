@@ -52,8 +52,7 @@ export const AdminSidebar: React.FC<Props> = ({
 
   const navItems = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { id: 'patients', label: 'Patients', icon: Users },
-    { id: 'appointments', label: 'Appointments', icon: Calendar },
+    { id: 'appointments', label: 'Appointments & Patients', icon: Calendar },
     { id: 'tests', label: 'Test & Investigations', icon: FlaskConical },
     { id: 'packages', label: 'Test Packages', icon: Package },
     { id: 'booking', label: 'Billing Desk', icon: Receipt },

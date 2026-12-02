@@ -43,6 +43,7 @@ export const ROLE_ALLOWED_TABS: Record<UserRole, string[]> = {
     'analytics'
   ],
   RECEPTIONIST: [
+    'appointments',
     'patients',
     'booking'
   ],
@@ -59,8 +60,8 @@ export const ROLE_ALLOWED_TABS: Record<UserRole, string[]> = {
   ],
   SUPER_ADMIN: [
     'dashboard',
-    'patients',
     'appointments',
+    'patients',
     'tests',
     'packages',
     'booking',
@@ -82,8 +83,8 @@ export const ROLE_ALLOWED_TABS: Record<UserRole, string[]> = {
   ],
   LAB_ADMIN: [
     'dashboard',
-    'patients',
     'appointments',
+    'patients',
     'tests',
     'packages',
     'booking',
@@ -109,7 +110,7 @@ export const ROLE_ALLOWED_TABS: Record<UserRole, string[]> = {
 export const ROLE_DEFAULT_TAB: Record<UserRole, string> = {
   INVENTORY_MANAGER: 'inventory',
   ACCOUNTANT: 'salary-management',
-  RECEPTIONIST: 'patients',
+  RECEPTIONIST: 'appointments',
   PHLEBOTOMIST: 'appointments',
   TECHNICIAN: 'samples',
   PATHOLOGIST: 'verification',
@@ -119,9 +120,12 @@ export const ROLE_DEFAULT_TAB: Record<UserRole, string> = {
 };
 
 export const canAccessTab = (role: UserRole | undefined, tabId: string): boolean => {
-  if (!role || tabId === 'workflow') return false;
+  if (!role || role === 'PATIENT' || tabId === 'workflow') return false;
   if (role === 'SUPER_ADMIN' || role === 'LAB_ADMIN') return true;
   const allowed = ROLE_ALLOWED_TABS[role] || [];
+  if (tabId === 'patients') {
+    return allowed.includes('appointments') || allowed.includes('patients');
+  }
   if (tabId === 'salary' && allowed.includes('salary-management')) return true;
   if (tabId === 'salary-management' && allowed.includes('salary')) return true;
   if (tabId === 'admin-staff' && allowed.includes('staff')) return true;

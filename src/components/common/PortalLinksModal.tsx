@@ -15,6 +15,7 @@ import {
   ArrowRight
 } from 'lucide-react';
 import { QRCodeDisplay } from './QRCodeDisplay';
+import { copyToClipboard } from '../../utils/clipboardUtils';
 
 interface PortalLinksModalProps {
   isOpen: boolean;
@@ -50,10 +51,12 @@ export const PortalLinksModal: React.FC<PortalLinksModalProps> = ({
   const patientNetworkUrl = `${networkBase}/reports`;
   const patientDomainUrl = `https://reports.yourdomain.com`;
 
-  const handleCopy = (text: string, key: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 2500);
+  const handleCopy = async (text: string, key: string) => {
+    const ok = await copyToClipboard(text);
+    if (ok) {
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey(null), 2500);
+    }
   };
 
   return (

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, Suspense } from 'react';
 import { useLab } from '../../context/LabContext';
 import { Appointment, AppointmentStatus } from '../../types';
 import { 
@@ -11,6 +11,7 @@ import {
   XCircle, 
   CalendarDays, 
   User, 
+  Users,
   Phone,
   Home,
   Check,
@@ -32,6 +33,10 @@ import { generateAppointmentA4Html, generateAppointmentThermal88mmHtml } from '.
 import { resolveDiagnosticTestItem } from '../../utils/testUtils';
 import { DiagnosticTestsChecklistField } from '../common/DiagnosticTestsChecklistField';
 
+const LazyPatientManagement = React.lazy(() =>
+  import('./PatientManagement').then(m => ({ default: m.PatientManagement }))
+);
+
 interface AppointmentManagementProps {
   onNavigate?: (tab: string) => void;
 }
@@ -49,8 +54,42 @@ export const AppointmentManagement: React.FC<AppointmentManagementProps> = ({ on
     settings, 
     tests, 
     packages, 
-    refreshData 
+    refreshData,
+    currentStaffUser,
+    currentRole
   } = useLab();
+
+  const activeUserRole = currentStaffUser?.role || currentRole;
+
+  const [activeSubTab, setActiveSubTab] = useState<'APPOINTMENTS' | 'PATIENT_MANAGEMENT'>(() => {
+    try {
+      const saved = sessionStorage.getItem('ldms_appointments_subtab');
+      if (saved === 'PATIENT_MANAGEMENT' || saved === 'APPOINTMENTS') {
+        return saved;
+      }
+      if (activeUserRole === 'RECEPTIONIST') {
+        return 'PATIENT_MANAGEMENT';
+      }
+    } catch {}
+    return 'APPOINTMENTS';
+  });
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('ldms_appointments_subtab', activeSubTab);
+    } catch {}
+  }, [activeSubTab]);
+
+  useEffect(() => {
+    const handler = (evt: Event) => {
+      const detail = (evt as CustomEvent<'APPOINTMENTS' | 'PATIENT_MANAGEMENT'>).detail;
+      if (detail === 'APPOINTMENTS' || detail === 'PATIENT_MANAGEMENT') {
+        setActiveSubTab(detail);
+      }
+    };
+    window.addEventListener('ldms:appointments-subtab', handler);
+    return () => window.removeEventListener('ldms:appointments-subtab', handler);
+  }, []);
 
   const [filterStatus, setFilterStatus] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -318,15 +357,18 @@ export const AppointmentManagement: React.FC<AppointmentManagementProps> = ({ on
     // Mark appointment as COMPLETED so it is marked forwarded
     updateAppointmentStatus(apt.id, 'COMPLETED');
 
-    sessionStorage.setItem('ldms_forward_toast', `Appointment ${apt.id} (${apt.patientName}) successfully moved to Patient Management & Registration with Patient Ref ${regRef}!`);
-
-    if (onNavigate) {
-      onNavigate('patients');
-    } else {
-      setForwardToast(`Appointment ${apt.id} (${apt.patientName}) successfully forwarded to Patient Registration.`);
-      setTimeout(() => setForwardToast(null), 4000);
-    }
+    try {
+      sessionStorage.setItem('ldms_forward_toast', `Appointment ${apt.id} (${apt.patientName}) successfully moved to Patient Management & Registration with Patient Ref ${regRef}!`);
+      sessionStorage.setItem('ldms_appointments_subtab', 'PATIENT_MANAGEMENT');
+    } catch {}
+    setActiveSubTab('PATIENT_MANAGEMENT');
   };
+
+  const activePatientsCount = useMemo(() => patients.filter(p => !p.isArchived).length, [patients]);
+  const activeAppointmentsCount = useMemo(
+    () => appointments.filter(a => a.status !== 'COMPLETED' && a.status !== 'CANCELLED').length,
+    [appointments]
+  );
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 space-y-6">
@@ -339,41 +381,102 @@ export const AppointmentManagement: React.FC<AppointmentManagementProps> = ({ on
         </div>
       )}
 
-      {/* Header bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-        <div>
-          <span className="text-xs font-semibold text-blue-600 uppercase tracking-wider">
-            Scheduling & Phlebotomy Visits
-          </span>
-          <h2 className="text-xl font-bold text-slate-900 tracking-tight">
-            Appointment & Home Collection Management
-          </h2>
+      {/* Header bar with Unified Navigation Tabs */}
+      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <span className="text-xs font-semibold text-blue-600 uppercase tracking-wider">
+              Scheduling, Phlebotomy Visits &amp; Patient Registration
+            </span>
+            <h2 className="text-xl font-bold text-slate-900 tracking-tight">
+              Appointment &amp; Home Collection Management
+            </h2>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setIsRefreshing(true);
+                refreshData();
+                setTimeout(() => setIsRefreshing(false), 600);
+              }}
+              className="flex items-center gap-1.5 px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold border border-slate-200 transition cursor-pointer"
+              title="Refresh Data"
+            >
+              <RotateCw className={`w-3.5 h-3.5 text-slate-600 ${isRefreshing ? 'animate-spin text-blue-600' : ''}`} />
+              <span>Refresh</span>
+            </button>
+
+            {activeSubTab === 'APPOINTMENTS' && (
+              <button
+                type="button"
+                onClick={() => setModalOpen(true)}
+                className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-xs transition cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Book Appointment</span>
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        {/* Sub-tab Switcher moving Patient Management & Registration into Appointment & Home Collection Management */}
+        <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-100">
           <button
             type="button"
-            onClick={() => {
-              setIsRefreshing(true);
-              refreshData();
-              setTimeout(() => setIsRefreshing(false), 600);
-            }}
-            className="flex items-center gap-1.5 px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold border border-slate-200 transition"
-            title="Refresh Appointments"
+            onClick={() => setActiveSubTab('APPOINTMENTS')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer border ${
+              activeSubTab === 'APPOINTMENTS'
+                ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border-slate-200'
+            }`}
           >
-            <RotateCw className={`w-3.5 h-3.5 text-slate-600 ${isRefreshing ? 'animate-spin text-blue-600' : ''}`} />
-            <span>Refresh</span>
+            <Calendar className="w-3.5 h-3.5" />
+            <span>Appointments &amp; Home Collection</span>
+            <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono ${
+              activeSubTab === 'APPOINTMENTS' ? 'bg-blue-500 text-white' : 'bg-slate-200 text-slate-700'
+            }`}>
+              {activeAppointmentsCount}
+            </span>
           </button>
 
           <button
-            onClick={() => setModalOpen(true)}
-            className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-xs transition"
+            type="button"
+            onClick={() => setActiveSubTab('PATIENT_MANAGEMENT')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer border ${
+              activeSubTab === 'PATIENT_MANAGEMENT'
+                ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border-slate-200'
+            }`}
           >
-            <Plus className="w-4 h-4" />
-            <span>Book Appointment</span>
+            <Users className="w-3.5 h-3.5" />
+            <span>Patient Management &amp; Registration</span>
+            <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono ${
+              activeSubTab === 'PATIENT_MANAGEMENT' ? 'bg-blue-500 text-white' : 'bg-slate-200 text-slate-700'
+            }`}>
+              {activePatientsCount}
+            </span>
           </button>
         </div>
       </div>
+
+      {activeSubTab === 'PATIENT_MANAGEMENT' ? (
+        <Suspense
+          fallback={
+            <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-xs text-slate-500 font-medium">
+              Loading Patient Management &amp; Registration...
+            </div>
+          }
+        >
+          <LazyPatientManagement
+            embedded
+            onNavigate={onNavigate}
+            onSwitchToAppointments={() => setActiveSubTab('APPOINTMENTS')}
+          />
+        </Suspense>
+      ) : (
+        <>
 
       {/* Filters & Search with Cross Button */}
       <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-3">
@@ -960,6 +1063,8 @@ export const AppointmentManagement: React.FC<AppointmentManagementProps> = ({ on
           </div>
         </div>
       </div>
+        </>
+      )}
 
       {/* Book New Appointment Modal */}
       {modalOpen && (

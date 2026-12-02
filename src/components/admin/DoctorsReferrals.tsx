@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useLab } from '../../context/LabContext';
 import { Doctor } from '../../types';
 import { printIsolatedContent } from '../../utils/printUtils';
+import { escapeHtml } from '../../utils/security';
 import { 
   UserPlus, 
   Search, 
@@ -222,9 +223,9 @@ export const DoctorsReferrals: React.FC = () => {
       <div style="width: 100%; max-width: 1200px; margin: 0 auto; padding: 14px; font-family: -apple-system, sans-serif; color: #0f172a;">
         <div style="display: flex; justify-content: space-between; border-bottom: 2px solid #2563eb; padding-bottom: 10px; margin-bottom: 12px;">
           <div>
-            <h1 style="margin: 0; font-size: 20px; font-weight: 800; color: #1e3a8a;">${settings.labName}</h1>
-            <p style="margin: 2px 0; font-size: 10px; color: #64748b;">${settings.tagline} • Ph: ${settings.phone} • NABL: ${settings.nablAccreditationNumber}</p>
-            <p style="margin: 1px 0; font-size: 9px; color: #94a3b8;">${settings.address}, ${settings.cityState}</p>
+            <h1 style="margin: 0; font-size: 20px; font-weight: 800; color: #1e3a8a;">${escapeHtml(settings.labName)}</h1>
+            <p style="margin: 2px 0; font-size: 10px; color: #64748b;">${escapeHtml(settings.tagline)} • Ph: ${escapeHtml(settings.phone)} • NABL: ${escapeHtml(settings.nablAccreditationNumber)}</p>
+            <p style="margin: 1px 0; font-size: 9px; color: #94a3b8;">${escapeHtml(settings.address)}, ${escapeHtml(settings.cityState)}</p>
           </div>
           <div style="text-align: right;">
             <div style="font-size: 13px; font-weight: 800; color: #1e40af; text-transform: uppercase;">CLINICAL REFERRAL NETWORK &amp; DOCTORS MASTER REGISTER</div>
@@ -257,23 +258,23 @@ export const DoctorsReferrals: React.FC = () => {
           <tbody>
             ${filteredDoctors.map((d, i) => `
               <tr style="border-bottom: 1px solid #e2e8f0; background: ${i % 2 === 0 ? '#fff' : '#f8fafc'};">
-                <td style="padding: 6px 8px; font-family: monospace; font-weight: bold; color: #2563eb;">${d.id}</td>
+                <td style="padding: 6px 8px; font-family: monospace; font-weight: bold; color: #2563eb;">${escapeHtml(d.id)}</td>
                 <td style="padding: 6px 8px;">
-                  <strong style="color: #0f172a;">${d.name}</strong><br/>
-                  <span style="color: #64748b; font-size: 8.5px;">${d.qualification}</span>
+                  <strong style="color: #0f172a;">${escapeHtml(d.name)}</strong><br/>
+                  <span style="color: #64748b; font-size: 8.5px;">${escapeHtml(d.qualification)}</span>
                 </td>
-                <td style="padding: 6px 8px; color: #0f766e; font-weight: 600;">${d.specialization}</td>
-                <td style="padding: 6px 8px;">${d.hospital}</td>
+                <td style="padding: 6px 8px; color: #0f766e; font-weight: 600;">${escapeHtml(d.specialization)}</td>
+                <td style="padding: 6px 8px;">${escapeHtml(d.hospital)}</td>
                 <td style="padding: 6px 8px;">
-                  <strong>+91 ${d.mobile}</strong><br/>
-                  <span style="color: #64748b; font-size: 8.5px;">${d.email}</span>
+                  <strong>+91 ${escapeHtml(d.mobile)}</strong><br/>
+                  <span style="color: #64748b; font-size: 8.5px;">${escapeHtml(d.email)}</span>
                 </td>
                 <td style="padding: 6px 8px; text-align: center;">
                   <strong style="color: #059669; background: #ecfdf5; padding: 2px 6px; border-radius: 4px; border: 1px solid #a7f3d0;">
-                    ${d.commissionPercent}%
+                    ${escapeHtml(d.commissionPercent)}%
                   </strong>
                 </td>
-                <td style="padding: 6px 8px; text-align: center; font-weight: bold; font-family: monospace;">${d.totalReferredCount}</td>
+                <td style="padding: 6px 8px; text-align: center; font-weight: bold; font-family: monospace;">${escapeHtml(d.totalReferredCount)}</td>
                 <td style="padding: 6px 8px; text-align: right; font-family: monospace; font-weight: bold; color: #2563eb;">₹${d.totalRevenueGenerated.toLocaleString('en-IN')}</td>
                 <td style="padding: 6px 8px; text-align: right; font-family: monospace; font-weight: bold; color: #d97706;">₹${Math.round(d.totalRevenueGenerated * (d.commissionPercent || 0) / 100).toLocaleString('en-IN')}</td>
               </tr>

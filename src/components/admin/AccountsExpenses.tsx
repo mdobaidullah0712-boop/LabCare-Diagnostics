@@ -2,6 +2,8 @@ import React, { useState, useMemo } from 'react';
 import { useLab } from '../../context/LabContext';
 import { ExpenseRecord, PaymentMethod } from '../../types';
 import { printIsolatedContent } from '../../utils/printUtils';
+import { copyToClipboard } from '../../utils/clipboardUtils';
+import { escapeHtml } from '../../utils/security';
 import { 
   Wallet, 
   Search, 
@@ -70,26 +72,9 @@ export const AccountsExpenses: React.FC = () => {
   const [editRecordedBy, setEditRecordedBy] = useState('');
 
   // 1-Click Copy helper
-  const handleCopy = (text: string, key: string, label: string) => {
+  const handleCopy = async (text: string, key: string, label: string) => {
     if (!text || text === '—') return;
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text);
-    } else {
-      try {
-        const textArea = document.createElement('textarea');
-        textArea.value = text;
-        textArea.style.position = 'fixed';
-        textArea.style.left = '-9999px';
-        textArea.style.top = '-9999px';
-        document.body.appendChild(textArea);
-        textArea.focus();
-        textArea.select();
-        document.execCommand('copy');
-        document.body.removeChild(textArea);
-      } catch (err) {
-        console.error('Fallback copy failed:', err);
-      }
-    }
+    await copyToClipboard(text);
 
     setCopiedKey(key);
     setToastMsg(`Copied ${label}: ${text}`);
@@ -234,13 +219,13 @@ export const AccountsExpenses: React.FC = () => {
         <!-- Header -->
         <div style="display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #2563eb; padding-bottom: 12px; margin-bottom: 16px;">
           <div>
-            <h1 style="margin: 0; font-size: 22px; font-weight: 800; color: #1e3a8a;">${settings.labName}</h1>
-            <p style="margin: 3px 0; font-size: 11px; color: #64748b;">${settings.tagline} • Ph: ${settings.phone} • NABL: ${settings.nablAccreditationNumber}</p>
-            <p style="margin: 1px 0; font-size: 10px; color: #94a3b8;">${settings.address}, ${settings.cityState}</p>
+            <h1 style="margin: 0; font-size: 22px; font-weight: 800; color: #1e3a8a;">${escapeHtml(settings.labName)}</h1>
+            <p style="margin: 3px 0; font-size: 11px; color: #64748b;">${escapeHtml(settings.tagline)} • Ph: ${escapeHtml(settings.phone)} • NABL: ${escapeHtml(settings.nablAccreditationNumber)}</p>
+            <p style="margin: 1px 0; font-size: 10px; color: #94a3b8;">${escapeHtml(settings.address)}, ${escapeHtml(settings.cityState)}</p>
           </div>
           <div style="text-align: right;">
             <div style="font-size: 14px; font-weight: 800; color: #dc2626; text-transform: uppercase; letter-spacing: 0.5px;">ACCOUNTS & DISBURSEMENT LEDGER</div>
-            <div style="font-size: 11px; color: #475569; margin-top: 3px; font-weight: 600;">${dateRangeLabel}</div>
+            <div style="font-size: 11px; color: #475569; margin-top: 3px; font-weight: 600;">${escapeHtml(dateRangeLabel)}</div>
             <div style="font-size: 10px; color: #64748b; margin-top: 2px;">Generated on: ${new Date().toLocaleString('en-IN')}</div>
           </div>
         </div>
@@ -297,18 +282,18 @@ export const AccountsExpenses: React.FC = () => {
               </tr>
             ` : filteredExpenses.map((exp, idx) => `
               <tr style="border-bottom: 1px solid #e2e8f0; background: ${idx % 2 === 0 ? '#ffffff' : '#f8fafc'};">
-                <td style="padding: 7px 10px; font-family: monospace; color: #475569;">${exp.date ? exp.date.split('T')[0] : '—'}</td>
-                <td style="padding: 7px 10px; font-family: monospace; font-weight: bold; color: #2563eb;">${exp.id}</td>
-                <td style="padding: 7px 10px; font-weight: 700; color: #0f172a;">${exp.title}</td>
+                <td style="padding: 7px 10px; font-family: monospace; color: #475569;">${exp.date ? escapeHtml(exp.date.split('T')[0]) : '—'}</td>
+                <td style="padding: 7px 10px; font-family: monospace; font-weight: bold; color: #2563eb;">${escapeHtml(exp.id)}</td>
+                <td style="padding: 7px 10px; font-weight: 700; color: #0f172a;">${escapeHtml(exp.title)}</td>
                 <td style="padding: 7px 10px;">
                   <span style="background: #e2e8f0; color: #334155; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 600;">
-                    ${exp.category}
+                    ${escapeHtml(exp.category)}
                   </span>
                 </td>
                 <td style="padding: 7px 10px; color: #334155;">
-                  ${exp.vendorName || '—'} ${exp.billNumber ? `<span style="font-family: monospace; color: #64748b;">(${exp.billNumber})</span>` : ''}
+                  ${escapeHtml(exp.vendorName || '—')} ${exp.billNumber ? `<span style="font-family: monospace; color: #64748b;">(${escapeHtml(exp.billNumber)})</span>` : ''}
                 </td>
-                <td style="padding: 7px 10px; color: #475569;">${exp.paymentMethod}</td>
+                <td style="padding: 7px 10px; color: #475569;">${escapeHtml(exp.paymentMethod)}</td>
                 <td style="padding: 7px 10px; text-align: right; font-family: monospace; font-weight: bold; color: #dc2626;">
                   ₹${exp.amount.toFixed(2)}
                 </td>

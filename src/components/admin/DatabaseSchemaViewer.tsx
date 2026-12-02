@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ALL_40_TABLES, TableInfo } from '../../data/databaseSchema';
+import { copyToClipboard } from '../../utils/clipboardUtils';
 import { Database, Search, Copy, Check, Code2, Layers, Key, ShieldCheck } from 'lucide-react';
 
 export const DatabaseSchemaViewer: React.FC = () => {
@@ -13,17 +14,21 @@ export const DatabaseSchemaViewer: React.FC = () => {
     t.description.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
-  const handleCopySQL = (sql: string) => {
-    navigator.clipboard.writeText(sql);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const handleCopySQL = async (sql: string) => {
+    const ok = await copyToClipboard(sql);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
   };
 
-  const handleCopyAllSQL = () => {
+  const handleCopyAllSQL = async () => {
     const allSql = ALL_40_TABLES.map(t => `-- Table: ${t.name} (${t.category})\n-- ${t.description}\n${t.sqlDDL}\n`).join('\n\n');
-    navigator.clipboard.writeText(allSql);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2500);
+    const ok = await copyToClipboard(allSql);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    }
   };
 
   return (

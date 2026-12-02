@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { printIsolatedContent } from '../../utils/printUtils';
 import { generateDailySummaryThermal88mmHtml, generateInvoiceA4Html } from '../../utils/printTemplates';
+import { escapeHtml } from '../../utils/security';
 
 export const AnalyticsReporting: React.FC = () => {
   const { 
@@ -330,14 +331,14 @@ export const AnalyticsReporting: React.FC = () => {
           <tbody>
             ${filteredBookings.map((b, idx) => `
               <tr style="border-bottom: 1px solid #e2e8f0; background: ${idx % 2 === 0 ? '#ffffff' : '#f8fafc'};">
-                <td style="padding: 7px 10px; font-family: monospace; font-weight: bold; color: #2563eb;">${b.invoiceNumber}</td>
-                <td style="padding: 7px 10px; font-family: monospace; font-weight: bold; color: #1e40af;">${b.patientRef}</td>
-                <td style="padding: 7px 10px; font-weight: bold; color: #0f172a;">${b.patientName}</td>
-                <td style="padding: 7px 10px; color: #475569;">${new Date(b.bookingDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</td>
+                <td style="padding: 7px 10px; font-family: monospace; font-weight: bold; color: #2563eb;">${escapeHtml(b.invoiceNumber)}</td>
+                <td style="padding: 7px 10px; font-family: monospace; font-weight: bold; color: #1e40af;">${escapeHtml(b.patientRef)}</td>
+                <td style="padding: 7px 10px; font-weight: bold; color: #0f172a;">${escapeHtml(b.patientName)}</td>
+                <td style="padding: 7px 10px; color: #475569;">${escapeHtml(new Date(b.bookingDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }))}</td>
                 <td style="padding: 7px 10px; text-align: right; font-family: monospace; font-weight: bold;">₹${b.netPayable.toLocaleString('en-IN')}</td>
                 <td style="padding: 7px 10px; text-align: right; font-family: monospace; font-weight: bold; color: #059669;">₹${b.paidAmount.toLocaleString('en-IN')}</td>
                 <td style="padding: 7px 10px; text-align: right; font-family: monospace; font-weight: bold; color: ${b.dueAmount > 0 ? '#dc2626' : '#64748b'};">₹${b.dueAmount.toLocaleString('en-IN')}</td>
-                <td style="padding: 7px 10px; font-weight: 600;">${b.paymentMethod}</td>
+                <td style="padding: 7px 10px; font-weight: 600;">${escapeHtml(b.paymentMethod)}</td>
               </tr>
             `).join('')}
           </tbody>
@@ -377,12 +378,12 @@ export const AnalyticsReporting: React.FC = () => {
           <tbody>
             ${doctors.map((d, idx) => `
               <tr style="border-bottom: 1px solid #e2e8f0; background: ${idx % 2 === 0 ? '#ffffff' : '#f8fafc'};">
-                <td style="padding: 7px 10px; font-weight: bold; color: #0f172a;">${d.name}</td>
-                <td style="padding: 7px 10px; color: #475569;">${d.specialization}</td>
-                <td style="padding: 7px 10px; color: #475569;">${d.hospital}</td>
-                <td style="padding: 7px 10px; text-align: center; font-family: monospace; font-weight: bold;">${d.totalReferredCount}</td>
+                <td style="padding: 7px 10px; font-weight: bold; color: #0f172a;">${escapeHtml(d.name)}</td>
+                <td style="padding: 7px 10px; color: #475569;">${escapeHtml(d.specialization)}</td>
+                <td style="padding: 7px 10px; color: #475569;">${escapeHtml(d.hospital)}</td>
+                <td style="padding: 7px 10px; text-align: center; font-family: monospace; font-weight: bold;">${escapeHtml(d.totalReferredCount)}</td>
                 <td style="padding: 7px 10px; text-align: right; font-family: monospace; font-weight: bold; color: #2563eb;">₹${d.totalRevenueGenerated.toLocaleString('en-IN')}</td>
-                <td style="padding: 7px 10px; text-align: center; font-family: monospace; font-weight: bold; color: #059669;">${d.commissionPercent}%</td>
+                <td style="padding: 7px 10px; text-align: center; font-family: monospace; font-weight: bold; color: #059669;">${escapeHtml(d.commissionPercent)}%</td>
               </tr>
             `).join('')}
           </tbody>
@@ -412,12 +413,12 @@ export const AnalyticsReporting: React.FC = () => {
           <tbody>
             ${tests.map((t, idx) => `
               <tr style="border-bottom: 1px solid #e2e8f0; background: ${idx % 2 === 0 ? '#ffffff' : '#f8fafc'};">
-                <td style="padding: 7px 10px; font-family: monospace; font-weight: bold; color: #0f172a;">${t.code}</td>
-                <td style="padding: 7px 10px; font-weight: bold; color: #0f172a;">${t.name}</td>
-                <td style="padding: 7px 10px; color: #0f766e;">${t.category}</td>
-                <td style="padding: 7px 10px; color: #475569;">${t.sampleType} (${t.containerType})</td>
-                <td style="padding: 7px 10px; text-align: center; font-family: monospace;">${t.processingTimeMinutes}m</td>
-                <td style="padding: 7px 10px; text-align: right; font-family: monospace; font-weight: bold;">₹${t.price}</td>
+                <td style="padding: 7px 10px; font-family: monospace; font-weight: bold; color: #0f172a;">${escapeHtml(t.code)}</td>
+                <td style="padding: 7px 10px; font-weight: bold; color: #0f172a;">${escapeHtml(t.name)}</td>
+                <td style="padding: 7px 10px; color: #0f766e;">${escapeHtml(t.category)}</td>
+                <td style="padding: 7px 10px; color: #475569;">${escapeHtml(t.sampleType)} (${escapeHtml(t.containerType)})</td>
+                <td style="padding: 7px 10px; text-align: center; font-family: monospace;">${escapeHtml(t.processingTimeMinutes)}m</td>
+                <td style="padding: 7px 10px; text-align: right; font-family: monospace; font-weight: bold;">₹${escapeHtml(t.price)}</td>
               </tr>
             `).join('')}
           </tbody>
@@ -440,12 +441,12 @@ export const AnalyticsReporting: React.FC = () => {
           <tbody>
             ${patients.map((p, idx) => `
               <tr style="border-bottom: 1px solid #e2e8f0; background: ${idx % 2 === 0 ? '#ffffff' : '#f8fafc'};">
-                <td style="padding: 7px 10px; font-family: monospace; font-weight: bold; color: #2563eb;">${p.refNumber} &bull; ${p.id}</td>
-                <td style="padding: 7px 10px; font-weight: bold; color: #0f172a;">${p.name}</td>
-                <td style="padding: 7px 10px; color: #475569;">${p.age} Yrs / ${p.gender}</td>
-                <td style="padding: 7px 10px; color: #475569;">${p.mobile} &bull; ${p.city}</td>
-                <td style="padding: 7px 10px; color: #475569;">${new Date(p.registrationDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</td>
-                <td style="padding: 7px 10px; text-align: right; font-family: monospace; font-weight: bold; color: ${p.outstandingBalance > 0 ? '#dc2626' : '#059669'};">₹${p.outstandingBalance || 0}</td>
+                <td style="padding: 7px 10px; font-family: monospace; font-weight: bold; color: #2563eb;">${escapeHtml(p.refNumber)} &bull; ${escapeHtml(p.id)}</td>
+                <td style="padding: 7px 10px; font-weight: bold; color: #0f172a;">${escapeHtml(p.name)}</td>
+                <td style="padding: 7px 10px; color: #475569;">${escapeHtml(p.age)} Yrs / ${escapeHtml(p.gender)}</td>
+                <td style="padding: 7px 10px; color: #475569;">${escapeHtml(p.mobile)} &bull; ${escapeHtml(p.city)}</td>
+                <td style="padding: 7px 10px; color: #475569;">${escapeHtml(new Date(p.registrationDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }))}</td>
+                <td style="padding: 7px 10px; text-align: right; font-family: monospace; font-weight: bold; color: ${p.outstandingBalance > 0 ? '#dc2626' : '#059669'};">₹${escapeHtml(p.outstandingBalance || 0)}</td>
               </tr>
             `).join('')}
           </tbody>
@@ -457,12 +458,12 @@ export const AnalyticsReporting: React.FC = () => {
       <div style="max-width: 960px; margin: 0 auto; padding: 24px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #0f172a;">
         <div style="display: flex; justify-content: space-between; border-bottom: 2px solid #2563eb; padding-bottom: 12px; margin-bottom: 16px;">
           <div>
-            <h1 style="margin: 0; font-size: 20px; font-weight: 800; color: #1e3a8a;">${settings.labName}</h1>
-            <p style="margin: 2px 0; font-size: 11px; color: #64748b;">${settings.tagline} • Ph: ${settings.phone} • NABL: ${settings.nablAccreditationNumber}</p>
+            <h1 style="margin: 0; font-size: 20px; font-weight: 800; color: #1e3a8a;">${escapeHtml(settings.labName)}</h1>
+            <p style="margin: 2px 0; font-size: 11px; color: #64748b;">${escapeHtml(settings.tagline)} • Ph: ${escapeHtml(settings.phone)} • NABL: ${escapeHtml(settings.nablAccreditationNumber)}</p>
           </div>
           <div style="text-align: right;">
-            <div style="font-size: 13px; font-weight: bold; color: #2563eb; text-transform: uppercase;">${selectedReportType.replace(/_/g, ' ')} REPORT</div>
-            <div style="font-size: 11px; color: #64748b; margin-top: 2px;">${dateRangeLabel}</div>
+            <div style="font-size: 13px; font-weight: bold; color: #2563eb; text-transform: uppercase;">${escapeHtml(selectedReportType.replace(/_/g, ' '))} REPORT</div>
+            <div style="font-size: 11px; color: #64748b; margin-top: 2px;">${escapeHtml(dateRangeLabel)}</div>
           </div>
         </div>
         ${reportHtml}

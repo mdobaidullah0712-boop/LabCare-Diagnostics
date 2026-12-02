@@ -19,8 +19,25 @@ function smsGatewayPlugin(): Plugin {
         }
 
         let body = '';
-        req.on('data', chunk => { body += chunk; });
+        let totalBytes = 0;
+        const MAX_BODY_BYTES = 64 * 1024;
+        let payloadTooLarge = false;
+
+        req.on('data', chunk => {
+          if (payloadTooLarge) return;
+          totalBytes += Buffer.byteLength(chunk);
+          if (totalBytes > MAX_BODY_BYTES) {
+            payloadTooLarge = true;
+            res.statusCode = 413;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ success: false, error: 'Payload too large (max 64KB).' }));
+            req.destroy();
+            return;
+          }
+          body += chunk;
+        });
         req.on('end', async () => {
+          if (payloadTooLarge) return;
           res.setHeader('Content-Type', 'application/json');
           try {
             const data = JSON.parse(body || '{}');
@@ -39,8 +56,22 @@ function smsGatewayPlugin(): Plugin {
               labName = 'LabCare Diagnostics'
             } = data;
 
-            const cleanTo = (to || '').replace(/\D/g, '');
-            const messageText = customMessage || `Your ${labName} verification code is ${otp}. Valid for 5 minutes. Do not share this OTP with anyone for medical privacy. Ref: ${patientRef}`;
+            const cleanTo = String(to || '').replace(/\D/g, '');
+            const messageText = String(
+              customMessage ||
+                `Your ${labName} verification code is ${otp}. Valid for 5 minutes. Do not share this OTP with anyone for medical privacy. Ref: ${patientRef}`
+            ).trim();
+
+            if (cleanTo.length < 10 || cleanTo.length > 15) {
+              res.statusCode = 400;
+              res.end(JSON.stringify({ success: false, error: 'Invalid recipient phone number.' }));
+              return;
+            }
+            if (!messageText || messageText.length > 1600) {
+              res.statusCode = 400;
+              res.end(JSON.stringify({ success: false, error: 'SMS message body is missing or exceeds 1600 characters.' }));
+              return;
+            }
 
             // Check if API key is provided
             if (!apiKey && provider !== 'CUSTOM_WEBHOOK') {
@@ -189,7 +220,27 @@ function smsGatewayPlugin(): Plugin {
             // 3. CUSTOM WEBHOOK / WHATSAPP GATEWAY
             if (provider === 'CUSTOM_WEBHOOK' && webhookUrl) {
               try {
-                const response = await fetch(webhookUrl, {
+                const parsedWebhook = new URL(String(webhookUrl));
+                const host = parsedWebhook.hostname.toLowerCase();
+                const isPrivateHost =
+                  host === 'localhost' ||
+                  host === '::1' ||
+                  host === '[::1]' ||
+                  host.endsWith('.local') ||
+                  host.endsWith('.internal') ||
+                  /^127\./.test(host) ||
+                  /^10\./.test(host) ||
+                  /^169\.254\./.test(host) ||
+                  /^192\.168\./.test(host) ||
+                  /^172\.(1[6-9]|2\d|3[0-1])\./.test(host);
+
+                if (parsedWebhook.protocol !== 'https:' || isPrivateHost) {
+                  res.statusCode = 400;
+                  res.end(JSON.stringify({ success: false, error: 'Custom webhook must be a public HTTPS URL.' }));
+                  return;
+                }
+
+                const response = await fetch(parsedWebhook.toString(), {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({

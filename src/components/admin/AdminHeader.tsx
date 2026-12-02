@@ -38,8 +38,8 @@ import {
 import { useLab } from '../../context/LabContext';
 import { UserRole, StaffMember } from '../../types';
 import { canAccessTab } from '../../utils/rbac';
-import { copyToClipboard } from '../../utils/clipboardUtils';
 import { printIsolatedContent } from '../../utils/printUtils';
+import { escapeHtml, sanitizeUrl } from '../../utils/security';
 
 interface Props {
   activeTab: string;
@@ -60,14 +60,12 @@ export const AdminHeader: React.FC<Props> = ({
     currentStaffUser,
     loginStaffUser,
     logoutStaffUser,
-    switchStaffUser,
-    resetStaffPassword,
+    changeOwnPassword,
     refreshData,
     staff,
     notifications, 
     markNotificationRead, 
     deleteNotification,
-    resetAllData,
     settings,
     updateSettings 
   } = useLab();
@@ -95,16 +93,12 @@ export const AdminHeader: React.FC<Props> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
 
-  // Forgot password form state
-  const [resetIdentifier, setResetIdentifier] = useState('');
+  // Authenticated password change form state
+  const [currentPasswordInput, setCurrentPasswordInput] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [resetError, setResetError] = useState('');
   const [resetSuccess, setResetSuccess] = useState(false);
-
-  // Copy feedback state
-  const [copiedText, setCopiedText] = useState(false);
-  const [showDossierPassword, setShowDossierPassword] = useState(false);
 
   const unreadNotifs = notifications.filter(n => !n.read);
 
@@ -150,108 +144,99 @@ export const AdminHeader: React.FC<Props> = ({
     setResetError('');
     setResetSuccess(false);
 
-    const clean = resetIdentifier.trim().toLowerCase();
-    const cleanMobile = resetIdentifier.replace(/\D/g, '');
-    const targetStaff = staff.find(s => 
-      s.email.toLowerCase() === clean || 
-      (cleanMobile.length >= 10 && s.mobile === cleanMobile)
-    );
-
-    if (!targetStaff) {
-      setResetError('No personnel account found with this email or mobile number.');
+    if (!currentStaffUser) {
+      setResetError('You must be signed in to change your password.');
       return;
     }
 
-    if (!newPassword || newPassword.length < 4) {
-      setResetError('New password must be at least 4 characters.');
+    if (!currentPasswordInput) {
+      setResetError('Please enter your current password to verify your identity.');
       return;
     }
 
     if (newPassword !== confirmPassword) {
-      setResetError('Passwords do not match. Please retype carefully.');
+      setResetError('New passwords do not match. Please retype carefully.');
       return;
     }
 
-    resetStaffPassword(targetStaff.id, newPassword);
+    const res = changeOwnPassword(currentPasswordInput, newPassword);
+    if (!res.success) {
+      setResetError(res.error || 'Could not update password.');
+      return;
+    }
+
     setResetSuccess(true);
     setTimeout(() => {
       setShowForgotPasswordModal(false);
       setResetSuccess(false);
+      setCurrentPasswordInput('');
       setNewPassword('');
       setConfirmPassword('');
-      setResetIdentifier('');
-    }, 1800);
-  };
-
-  const handleCopyPassword = async (pwd: string) => {
-    const success = await copyToClipboard(pwd);
-    if (success) {
-      setCopiedText(true);
-      setTimeout(() => setCopiedText(false), 2000);
-    }
+    }, 1500);
   };
 
   const printStaffDossierA4 = (m: StaffMember) => {
+    const safePhoto = sanitizeUrl(m.photoUrl);
     const html = `
       <div style="max-width: 800px; margin: 0 auto; padding: 24px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #0f172a;">
         <div style="display: flex; justify-content: space-between; border-bottom: 2px solid #2563eb; padding-bottom: 12px; margin-bottom: 16px;">
           <div>
-            <h1 style="margin: 0; font-size: 22px; font-weight: 800; color: #1e3a8a;">${settings.labName}</h1>
-            <p style="margin: 2px 0; font-size: 11px; color: #64748b;">${settings.tagline} • Ph: ${settings.phone}</p>
+            <h1 style="margin: 0; font-size: 22px; font-weight: 800; color: #1e3a8a;">${escapeHtml(settings.labName)}</h1>
+            <p style="margin: 2px 0; font-size: 11px; color: #64748b;">${escapeHtml(settings.tagline)} • Ph: ${escapeHtml(settings.phone)}</p>
           </div>
           <div style="text-align: right;">
             <span style="background: #eff6ff; color: #1d4ed8; font-size: 10px; font-weight: 700; padding: 4px 8px; border-radius: 4px; display: inline-block;">PERSONNEL DOSSIER</span>
-            <div style="font-family: monospace; font-size: 13px; font-weight: bold; margin-top: 4px;">${m.employeeId}</div>
+            <div style="font-family: monospace; font-size: 13px; font-weight: bold; margin-top: 4px;">${escapeHtml(m.employeeId)}</div>
           </div>
         </div>
 
         <div style="display: flex; gap: 16px; align-items: center; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px; margin-bottom: 16px;">
           <div style="width: 74px; height: 74px; border-radius: 10px; overflow: hidden; background: #cbd5e1; display: flex; align-items: center; justify-content: center; font-size: 24px; font-weight: bold; color: #475569; flex-shrink: 0;">
-            ${m.photoUrl ? `<img src="${m.photoUrl}" style="width: 100%; height: 100%; object-fit: cover;" />` : m.name.charAt(0)}
+            ${safePhoto ? `<img src="${escapeHtml(safePhoto)}" style="width: 100%; height: 100%; object-fit: cover;" />` : escapeHtml(m.name.charAt(0))}
           </div>
           <div>
-            <h2 style="margin: 0; font-size: 18px; font-weight: 800; color: #0f172a;">${m.name}</h2>
-            <div style="font-size: 12px; color: #0284c7; font-weight: 600;">${m.designation} (${formatRoleBadgeLabel(m.role)})</div>
-            <div style="font-size: 11px; color: #64748b;">Department: ${m.department} | Qualification: ${m.qualification || 'N/A'}</div>
-            <div style="font-size: 11px; color: #64748b;">Parents: <strong>${m.parentsName}</strong> | Joined: ${m.joiningDate}</div>
+            <h2 style="margin: 0; font-size: 18px; font-weight: 800; color: #0f172a;">${escapeHtml(m.name)}</h2>
+            <div style="font-size: 12px; color: #0284c7; font-weight: 600;">${escapeHtml(m.designation)} (${escapeHtml(formatRoleBadgeLabel(m.role))})</div>
+            <div style="font-size: 11px; color: #64748b;">Department: ${escapeHtml(m.department)} | Qualification: ${escapeHtml(m.qualification || 'N/A')}</div>
+            <div style="font-size: 11px; color: #64748b;">Parents: <strong>${escapeHtml(m.parentsName)}</strong> | Joined: ${escapeHtml(m.joiningDate)}</div>
           </div>
         </div>
 
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; font-size: 11px; margin-bottom: 16px;">
           <div style="border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px;">
-            <strong style="color: #1e3a8a; display: block; margin-bottom: 4px;">Demographics & Contact</strong>
-            <div>Age / Gender: <strong>${m.age} Yrs / ${m.gender}</strong></div>
-            <div>Blood Group: <strong>${m.bloodGroup}</strong></div>
-            <div>Primary Mobile: <strong>+91 ${m.mobile}</strong></div>
-            <div>Login Email: <strong>${m.email}</strong></div>
-            <div>Residential Address: ${m.address}, ${m.city} - ${m.pincode}</div>
-            <div>Emergency Contact: ${m.emergencyContactName} (${m.emergencyContactRelation}) - ${m.emergencyContactPhone}</div>
+            <strong style="color: #1e3a8a; display: block; margin-bottom: 4px;">Demographics &amp; Contact</strong>
+            <div>Age / Gender: <strong>${escapeHtml(m.age)} Yrs / ${escapeHtml(m.gender)}</strong></div>
+            <div>Blood Group: <strong>${escapeHtml(m.bloodGroup)}</strong></div>
+            <div>Primary Mobile: <strong>+91 ${escapeHtml(m.mobile)}</strong></div>
+            <div>Login Email: <strong>${escapeHtml(m.email)}</strong></div>
+            <div>Residential Address: ${escapeHtml(m.address)}, ${escapeHtml(m.city)} - ${escapeHtml(m.pincode)}</div>
+            <div>Emergency Contact: ${escapeHtml(m.emergencyContactName)} (${escapeHtml(m.emergencyContactRelation)}) - ${escapeHtml(m.emergencyContactPhone)}</div>
           </div>
           <div style="border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px;">
-            <strong style="color: #1e3a8a; display: block; margin-bottom: 4px;">Duty, Payroll & Banking</strong>
-            <div>Duty Schedule: <strong>${m.dutySchedule}</strong></div>
-            <div>Employment Status: <strong>${m.designation} (${m.active ? 'ACTIVE' : 'INACTIVE'})</strong></div>
+            <strong style="color: #1e3a8a; display: block; margin-bottom: 4px;">Duty, Payroll &amp; Banking</strong>
+            <div>Duty Schedule: <strong>${escapeHtml(m.dutySchedule)}</strong></div>
+            <div>Employment Status: <strong>${escapeHtml(m.designation)} (${m.active ? 'ACTIVE' : 'INACTIVE'})</strong></div>
             <div>Monthly Base Salary: <strong>₹${m.salaryMonthly.toLocaleString('en-IN')}</strong></div>
-            <div>Bank: ${m.bankName || 'HDFC Bank'}</div>
-            <div>Account No: <strong>${m.bankAccountNumber || 'N/A'}</strong></div>
-            <div>IFSC: <strong>${m.bankIfsc || 'N/A'}</strong></div>
+            <div>Bank: ${escapeHtml(m.bankName || 'HDFC Bank')}</div>
+            <div>Account No: <strong>${escapeHtml(m.bankAccountNumber || 'N/A')}</strong></div>
+            <div>IFSC: <strong>${escapeHtml(m.bankIfsc || 'N/A')}</strong></div>
           </div>
         </div>
 
         <div style="border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px; font-size: 11px; margin-bottom: 16px; background: #fafafa;">
-          <strong style="color: #1e3a8a; display: block; margin-bottom: 4px;">System Credentials & Permissions</strong>
+          <strong style="color: #1e3a8a; display: block; margin-bottom: 4px;">System Credentials &amp; Permissions</strong>
           <div style="display: flex; justify-content: space-between; font-family: monospace;">
-            <span>System Role: <strong>${formatRoleBadgeLabel(m.role)}</strong></span>
-            <span>Account Status: <strong>${m.active ? 'Active & Verified' : 'Deactivated'}</strong></span>
+            <span>System Role: <strong>${escapeHtml(formatRoleBadgeLabel(m.role))}</strong></span>
+            <span>Account Status: <strong>${m.active ? 'Active &amp; Verified' : 'Deactivated'}</strong></span>
           </div>
           <div style="margin-top: 6px; font-size: 10px; color: #475569;">
-            Authorized Modules: ${(m.permissions || []).join(', ')}
+            Authorized Modules: ${(m.permissions || []).map(p => escapeHtml(p)).join(', ')}
           </div>
         </div>
 
         <div style="margin-top: 24px; padding-top: 12px; border-top: 1px solid #cbd5e1; font-size: 10px; color: #64748b; display: flex; justify-content: space-between;">
-          <div>Confidential HR & System Security Dossier • Authorized Signatory Record</div>
-          <div>Printed: ${new Date().toLocaleDateString('en-IN')}</div>
+          <div>Confidential HR &amp; System Security Dossier • Authorized Signatory Record</div>
+          <div>Printed: ${escapeHtml(new Date().toLocaleDateString('en-IN'))}</div>
         </div>
       </div>
     `;
@@ -261,18 +246,18 @@ export const AdminHeader: React.FC<Props> = ({
   const printStaffBadgeThermal = (m: StaffMember) => {
     const html = `
       <div style="width: 76mm; margin: 0 auto; padding: 4px; font-family: 'Courier New', Courier, monospace; font-size: 11px; line-height: 1.3; color: #000;">
-        <div style="font-size: 13px; font-weight: 900; text-align: center; text-transform: uppercase;">${settings.labName}</div>
+        <div style="font-size: 13px; font-weight: 900; text-align: center; text-transform: uppercase;">${escapeHtml(settings.labName)}</div>
         <div style="font-size: 10px; text-align: center;">STAFF BADGE SLIP</div>
         <div style="border-top: 1px dashed #000; margin: 4px 0;"></div>
-        <div style="display: flex; justify-content: space-between;"><span>EMP ID:</span><span style="font-weight: bold;">${m.employeeId}</span></div>
-        <div style="display: flex; justify-content: space-between;"><span>NAME:</span><span style="font-weight: bold;">${m.name.toUpperCase()}</span></div>
-        <div style="display: flex; justify-content: space-between;"><span>ROLE:</span><span>${formatRoleBadgeLabel(m.role)}</span></div>
-        <div style="display: flex; justify-content: space-between;"><span>DESIGNATION:</span><span>${m.designation}</span></div>
-        <div style="display: flex; justify-content: space-between;"><span>DEPT:</span><span>${m.department}</span></div>
-        <div style="display: flex; justify-content: space-between;"><span>PHONE:</span><span>+91 ${m.mobile}</span></div>
-        <div style="display: flex; justify-content: space-between;"><span>EMAIL:</span><span>${m.email}</span></div>
-        <div style="display: flex; justify-content: space-between;"><span>PARENTS:</span><span>${m.parentsName}</span></div>
-        <div style="display: flex; justify-content: space-between;"><span>JOINED:</span><span>${m.joiningDate}</span></div>
+        <div style="display: flex; justify-content: space-between;"><span>EMP ID:</span><span style="font-weight: bold;">${escapeHtml(m.employeeId)}</span></div>
+        <div style="display: flex; justify-content: space-between;"><span>NAME:</span><span style="font-weight: bold;">${escapeHtml(m.name.toUpperCase())}</span></div>
+        <div style="display: flex; justify-content: space-between;"><span>ROLE:</span><span>${escapeHtml(formatRoleBadgeLabel(m.role))}</span></div>
+        <div style="display: flex; justify-content: space-between;"><span>DESIGNATION:</span><span>${escapeHtml(m.designation)}</span></div>
+        <div style="display: flex; justify-content: space-between;"><span>DEPT:</span><span>${escapeHtml(m.department)}</span></div>
+        <div style="display: flex; justify-content: space-between;"><span>PHONE:</span><span>+91 ${escapeHtml(m.mobile)}</span></div>
+        <div style="display: flex; justify-content: space-between;"><span>EMAIL:</span><span>${escapeHtml(m.email)}</span></div>
+        <div style="display: flex; justify-content: space-between;"><span>PARENTS:</span><span>${escapeHtml(m.parentsName)}</span></div>
+        <div style="display: flex; justify-content: space-between;"><span>JOINED:</span><span>${escapeHtml(m.joiningDate)}</span></div>
         <div style="border-top: 1px dashed #000; margin: 4px 0;"></div>
         <div style="text-align: center; font-size: 9px;">* Authorized System Personnel *<br />LabCare Security Pass</div>
       </div>
@@ -724,10 +709,10 @@ export const AdminHeader: React.FC<Props> = ({
               </div>
             </div>
 
-            {/* Login Credentials Alert Card */}
+            {/* Login Credentials Alert Card (No Plaintext Password Exposure) */}
             <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-4 mb-5 text-xs">
               <h4 className="font-bold text-blue-900 mb-2 flex items-center gap-1.5">
-                <Lock className="w-4 h-4 text-blue-600" /> System Authentication & Login Details
+                <Lock className="w-4 h-4 text-blue-600" /> System Authentication &amp; Security Mode
               </h4>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono">
                 <div>
@@ -735,32 +720,26 @@ export const AdminHeader: React.FC<Props> = ({
                   <span className="font-bold text-slate-900">{activeUser.email}</span>
                 </div>
                 <div>
-                  <span className="text-slate-500 text-[10px] uppercase block font-sans">Login Password:</span>
-                  <div className="flex items-center gap-2 mt-0.5">
-                    <span className="font-bold text-slate-900">
-                      {showDossierPassword ? activeUser.loginPassword : '••••••••••••'}
+                  <span className="text-slate-500 text-[10px] uppercase block font-sans">Credential Protection:</span>
+                  <div className="flex items-center gap-2 mt-0.5 font-sans">
+                    <span className="inline-flex items-center gap-1 font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded text-[11px]">
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      Salted SHA-256 Encrypted
                     </span>
                     <button
                       type="button"
-                      onClick={() => setShowDossierPassword(!showDossierPassword)}
-                      className="p-1 text-slate-400 hover:text-slate-700 rounded hover:bg-blue-100 transition"
-                      title={showDossierPassword ? 'Hide password' : 'Show password'}
+                      onClick={() => {
+                        setShowProfileModal(false);
+                        setResetError('');
+                        setResetSuccess(false);
+                        setCurrentPasswordInput('');
+                        setNewPassword('');
+                        setConfirmPassword('');
+                        setShowForgotPasswordModal(true);
+                      }}
+                      className="text-blue-600 hover:underline font-bold text-[11px] cursor-pointer"
                     >
-                      {showDossierPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleCopyPassword(activeUser.loginPassword)}
-                      className={`p-1 rounded transition flex items-center gap-1 ${
-                        copiedText ? 'bg-emerald-100 text-emerald-700' : 'text-slate-400 hover:text-blue-600 hover:bg-blue-100'
-                      }`}
-                      title="Copy password to clipboard"
-                    >
-                      {copiedText ? (
-                        <span className="text-[10px] font-sans font-bold text-emerald-700">Copied!</span>
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" />
-                      )}
+                      Change Password
                     </button>
                   </div>
                 </div>
@@ -942,46 +921,24 @@ export const AdminHeader: React.FC<Props> = ({
 
               <button
                 type="submit"
-                className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold shadow-xs transition flex items-center justify-center gap-2"
+                className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold shadow-xs transition flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Lock className="w-4 h-4" />
                 Sign In to System
               </button>
             </form>
 
-            {/* Quick Demo Switch Pills */}
-            <div className="mt-5 pt-4 border-t border-slate-100 text-xs">
-              <span className="text-[10px] text-slate-400 uppercase font-bold tracking-wider block mb-2">
-                Quick One-Click Demo Sign-In
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                {staff.slice(0, 4).map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => {
-                      loginStaffUser(s.email, s.loginPassword);
-                      setShowLoginModal(false);
-                    }}
-                    className="px-2.5 py-1 bg-slate-100 hover:bg-blue-50 hover:text-blue-700 text-slate-700 rounded-lg text-[11px] font-medium border border-slate-200 transition text-left"
-                  >
-                    {s.name.split(' ')[0]} ({s.role === 'SUPER_ADMIN' ? 'Admin' : s.role})
-                  </button>
-                ))}
-              </div>
-            </div>
-
           </div>
         </div>
       )}
 
-      {/* MODAL 3: Forgot / Change Password */}
+      {/* MODAL 3: Authenticated Change Own Password */}
       {showForgotPasswordModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 sm:p-7 relative border border-slate-100">
             <button
               onClick={() => setShowForgotPasswordModal(false)}
-              className="absolute top-4 right-4 p-1.5 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-100 transition"
+              className="absolute top-4 right-4 p-1.5 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-100 transition cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
@@ -991,10 +948,10 @@ export const AdminHeader: React.FC<Props> = ({
                 <Key className="w-6 h-6" />
               </div>
               <h3 className="text-lg font-extrabold text-slate-900">
-                Reset / Change Staff Password
+                Change Account Password
               </h3>
               <p className="text-xs text-slate-500 mt-1">
-                Verify your registered account email or mobile number, then set your new security password.
+                Verify your current password before setting a new salted SHA-256 encrypted password for <strong>{currentStaffUser?.email || 'your account'}</strong>.
               </p>
             </div>
 
@@ -1008,25 +965,26 @@ export const AdminHeader: React.FC<Props> = ({
             {resetSuccess && (
               <div className="mb-4 p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 flex items-center gap-2 font-semibold">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-                <span>Password successfully updated! You can now use your new password.</span>
+                <span>Password encrypted &amp; updated successfully!</span>
               </div>
             )}
 
             <form onSubmit={handleForgotPasswordSubmit} className="space-y-4 text-xs">
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">
-                  Registered Email or Mobile Number *
+                  Current Password *
                 </label>
                 <div className="relative">
                   <input
-                    type="text"
-                    value={resetIdentifier}
-                    onChange={(e) => setResetIdentifier(e.target.value)}
-                    placeholder="admin@labcare.diagnostics.in or 9820099887"
-                    className="w-full pl-9 pr-3 py-2.5 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                    type="password"
+                    value={currentPasswordInput}
+                    onChange={(e) => setCurrentPasswordInput(e.target.value)}
+                    autoComplete="current-password"
+                    placeholder="Enter current password"
+                    className="w-full pl-9 pr-3 py-2.5 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none font-mono"
                     required
                   />
-                  <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                  <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                 </div>
               </div>
 
@@ -1039,11 +997,12 @@ export const AdminHeader: React.FC<Props> = ({
                     type="password"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="Enter at least 4 characters"
+                    autoComplete="new-password"
+                    placeholder="Min 8 chars (letters + numbers)"
                     className="w-full pl-9 pr-3 py-2.5 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none font-mono"
                     required
                   />
-                  <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                  <Key className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                 </div>
               </div>
 
@@ -1056,6 +1015,7 @@ export const AdminHeader: React.FC<Props> = ({
                     type="password"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
+                    autoComplete="new-password"
                     placeholder="Confirm new password"
                     className="w-full pl-9 pr-3 py-2.5 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none font-mono"
                     required
@@ -1068,13 +1028,13 @@ export const AdminHeader: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => setShowForgotPasswordModal(false)}
-                  className="px-4 py-2 border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl font-semibold transition"
+                  className="px-4 py-2 border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl font-semibold transition cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl font-bold shadow-xs transition flex items-center gap-1.5"
+                  className="px-5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl font-bold shadow-xs transition flex items-center gap-1.5 cursor-pointer"
                 >
                   <Key className="w-3.5 h-3.5" />
                   Save New Password

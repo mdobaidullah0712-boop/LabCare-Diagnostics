@@ -1,5 +1,6 @@
 import React from 'react';
 import { RotateCw, ShieldCheck, AlertCircle } from 'lucide-react';
+import { cryptoRandomInt } from '../../utils/security';
 
 const UPPER_ALPHABETS = 'ABCDEFGHJKMNPQRSTUVWXYZ';
 const LOWER_ALPHABETS = 'abcdefghkmnpqrstuvwxyz';
@@ -7,24 +8,24 @@ const NUMERICS = '23456789';
 const SPECIAL_CHARS = '@#$%&*?!';
 
 /**
- * Generates a 6-character CAPTCHA guaranteed to contain:
+ * Generates a cryptographically randomized 6-character CAPTCHA containing:
  * 1. Uppercase & lowercase alphabets
  * 2. Numeric digits (2-9)
  * 3. Special characters (@, #, $, %, &, *, ?, !)
  */
 export const generateCaptchaCode = (): string => {
   const chars: string[] = [
-    UPPER_ALPHABETS[Math.floor(Math.random() * UPPER_ALPHABETS.length)],
-    LOWER_ALPHABETS[Math.floor(Math.random() * LOWER_ALPHABETS.length)],
-    NUMERICS[Math.floor(Math.random() * NUMERICS.length)],
-    NUMERICS[Math.floor(Math.random() * NUMERICS.length)],
-    SPECIAL_CHARS[Math.floor(Math.random() * SPECIAL_CHARS.length)],
-    SPECIAL_CHARS[Math.floor(Math.random() * SPECIAL_CHARS.length)]
+    UPPER_ALPHABETS[cryptoRandomInt(UPPER_ALPHABETS.length)],
+    LOWER_ALPHABETS[cryptoRandomInt(LOWER_ALPHABETS.length)],
+    NUMERICS[cryptoRandomInt(NUMERICS.length)],
+    NUMERICS[cryptoRandomInt(NUMERICS.length)],
+    SPECIAL_CHARS[cryptoRandomInt(SPECIAL_CHARS.length)],
+    SPECIAL_CHARS[cryptoRandomInt(SPECIAL_CHARS.length)]
   ];
 
-  // Randomize character positions with Fisher-Yates shuffle
+  // Cryptographic Fisher-Yates shuffle
   for (let i = chars.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = cryptoRandomInt(i + 1);
     [chars[i], chars[j]] = [chars[j], chars[i]];
   }
 

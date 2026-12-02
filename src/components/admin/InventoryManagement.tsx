@@ -2,6 +2,8 @@ import React, { useState, useMemo } from 'react';
 import { useLab } from '../../context/LabContext';
 import { InventoryItem } from '../../types';
 import { printIsolatedContent } from '../../utils/printUtils';
+import { copyToClipboard } from '../../utils/clipboardUtils';
+import { escapeHtml } from '../../utils/security';
 import { 
   Boxes, 
   Search, 
@@ -82,26 +84,9 @@ export const InventoryManagement: React.FC = () => {
   const [editSupplierName, setEditSupplierName] = useState('');
 
   // 1-Click Copy helper
-  const handleCopy = (text: string, key: string, label: string) => {
+  const handleCopy = async (text: string, key: string, label: string) => {
     if (!text) return;
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text);
-    } else {
-      try {
-        const textArea = document.createElement('textarea');
-        textArea.value = text;
-        textArea.style.position = 'fixed';
-        textArea.style.left = '-9999px';
-        textArea.style.top = '-9999px';
-        document.body.appendChild(textArea);
-        textArea.focus();
-        textArea.select();
-        document.execCommand('copy');
-        document.body.removeChild(textArea);
-      } catch (err) {
-        console.error('Fallback copy failed:', err);
-      }
-    }
+    await copyToClipboard(text);
 
     setCopiedKey(key);
     setToastMsg(`Copied ${label}: ${text}`);
@@ -271,13 +256,13 @@ export const InventoryManagement: React.FC = () => {
         <!-- Header -->
         <div style="display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #2563eb; padding-bottom: 12px; margin-bottom: 16px;">
           <div>
-            <h1 style="margin: 0; font-size: 22px; font-weight: 800; color: #1e3a8a;">${settings.labName}</h1>
-            <p style="margin: 3px 0; font-size: 11px; color: #64748b;">${settings.tagline} • Ph: ${settings.phone} • NABL: ${settings.nablAccreditationNumber}</p>
-            <p style="margin: 1px 0; font-size: 10px; color: #94a3b8;">${settings.address}, ${settings.cityState}</p>
+            <h1 style="margin: 0; font-size: 22px; font-weight: 800; color: #1e3a8a;">${escapeHtml(settings.labName)}</h1>
+            <p style="margin: 3px 0; font-size: 11px; color: #64748b;">${escapeHtml(settings.tagline)} • Ph: ${escapeHtml(settings.phone)} • NABL: ${escapeHtml(settings.nablAccreditationNumber)}</p>
+            <p style="margin: 1px 0; font-size: 10px; color: #94a3b8;">${escapeHtml(settings.address)}, ${escapeHtml(settings.cityState)}</p>
           </div>
           <div style="text-align: right;">
             <div style="font-size: 14px; font-weight: 800; color: #2563eb; text-transform: uppercase; letter-spacing: 0.5px;">REAGENTS & CONSUMABLES AUDIT REPORT</div>
-            <div style="font-size: 11px; color: #475569; margin-top: 3px; font-weight: 600;">${dateRangeLabel}</div>
+            <div style="font-size: 11px; color: #475569; margin-top: 3px; font-weight: 600;">${escapeHtml(dateRangeLabel)}</div>
             <div style="font-size: 10px; color: #64748b; margin-top: 2px;">Generated on: ${new Date().toLocaleString('en-IN')}</div>
           </div>
         </div>
@@ -344,20 +329,20 @@ export const InventoryManagement: React.FC = () => {
 
               return `
                 <tr style="border-bottom: 1px solid #e2e8f0; background: ${idx % 2 === 0 ? '#ffffff' : '#f8fafc'};">
-                  <td style="padding: 7px 10px; font-weight: 700; color: #0f172a;">${item.name}</td>
-                  <td style="padding: 7px 10px; color: #475569;">${item.category}</td>
-                  <td style="padding: 7px 10px; font-family: monospace; color: #2563eb; font-weight: 600;">${item.batchNumber}</td>
+                  <td style="padding: 7px 10px; font-weight: 700; color: #0f172a;">${escapeHtml(item.name)}</td>
+                  <td style="padding: 7px 10px; color: #475569;">${escapeHtml(item.category)}</td>
+                  <td style="padding: 7px 10px; font-family: monospace; color: #2563eb; font-weight: 600;">${escapeHtml(item.batchNumber)}</td>
                   <td style="padding: 7px 10px; text-align: center; font-family: monospace; font-weight: bold; color: ${isOut ? '#dc2626' : '#0f172a'};">
-                    ${item.currentStock} ${item.unit}
+                    ${escapeHtml(item.currentStock)} ${escapeHtml(item.unit)}
                   </td>
                   <td style="padding: 7px 10px; text-align: center; font-family: monospace; color: #64748b;">
-                    ${item.minStockAlert} ${item.unit}
+                    ${escapeHtml(item.minStockAlert)} ${escapeHtml(item.unit)}
                   </td>
-                  <td style="padding: 7px 10px; font-family: monospace; color: #475569;">${item.expiryDate}</td>
-                  <td style="padding: 7px 10px; color: #334155;">${item.supplierName}</td>
+                  <td style="padding: 7px 10px; font-family: monospace; color: #475569;">${escapeHtml(item.expiryDate)}</td>
+                  <td style="padding: 7px 10px; color: #334155;">${escapeHtml(item.supplierName)}</td>
                   <td style="padding: 7px 10px; text-align: right; font-family: monospace; font-weight: bold; color: #0f172a;">
                     ₹${itemTotalVal.toLocaleString('en-IN')}<br/>
-                    <span style="font-size: 9px; color: #64748b; font-weight: normal;">₹${item.unitCost || 0} / ${item.unit}</span>
+                    <span style="font-size: 9px; color: #64748b; font-weight: normal;">₹${escapeHtml(item.unitCost || 0)} / ${escapeHtml(item.unit)}</span>
                   </td>
                   <td style="padding: 7px 10px; text-align: center;">
                     <span style="background: ${statusBg}; color: ${statusColor}; padding: 2px 8px; border-radius: 9999px; font-size: 10px; font-weight: bold;">

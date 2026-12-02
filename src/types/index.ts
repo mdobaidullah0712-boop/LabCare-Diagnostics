@@ -319,6 +319,7 @@ export interface StaffMember {
   name: string;
   parentsName: string;
   loginPassword: string;
+  passwordHash?: string;
   email: string;
   mobile: string;
   altMobile?: string;

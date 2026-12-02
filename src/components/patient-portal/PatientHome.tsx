@@ -25,6 +25,12 @@ import { BookHomeCollectionModal } from './BookHomeCollectionModal';
 import { FacilitySlideshowBackground } from './FacilitySlideshowBackground';
 import { FACILITY_SLIDES } from '../../data/slidesData';
 import { CaptchaBox, generateCaptchaCode } from './CaptchaBox';
+import {
+  checkPortalLookupRateLimit,
+  recordPortalLookupFailure,
+  clearPortalLookupRateLimit,
+  constantTimeEqual
+} from '../../utils/security';
 
 interface Props {
   activeSection: string;
@@ -77,14 +83,21 @@ export const PatientHome: React.FC<Props> = ({
   const cleanStr = (s?: string) => (s || '').toUpperCase().replace(/[\s\-_]/g, '');
   const cleanPhone = (s?: string) => (s || '').replace(/\D/g, '').slice(-10);
 
-  // Search Submission Handlers (Direct Instant Report Access by Patient Ref / APT Number / Report ID / Mobile)
+  // Search Submission Handlers (Secure Report Access by exact Patient Ref / APT Number / Report ID / 10-Digit Mobile)
   const handleRefSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setSearchError('');
     setCaptchaError(false);
+
+    const rateCheck = checkPortalLookupRateLimit();
+    if (!rateCheck.allowed) {
+      setSearchError(`Too many unsuccessful report lookup attempts. Please wait ${rateCheck.remainingSeconds} seconds before trying again.`);
+      return;
+    }
+
     const rawInput = refNumberInput.trim();
     if (!rawInput) {
-      setSearchError('Please enter your Patient Reference Number, APT Number, Report ID, or registered Mobile Number.');
+      setSearchError('Please enter your Patient Reference Number, APT Number, Report ID, or 10-digit Mobile Number.');
       return;
     }
 
@@ -94,8 +107,13 @@ export const PatientHome: React.FC<Props> = ({
       return;
     }
 
-    if (captchaInput.trim().toLowerCase() !== captchaCode.toLowerCase()) {
-      setSearchError('Security CAPTCHA verification failed. Please enter the characters exactly as shown.');
+    if (!constantTimeEqual(captchaInput.trim().toLowerCase(), captchaCode.toLowerCase())) {
+      const failRes = recordPortalLookupFailure();
+      setSearchError(
+        failRes.locked
+          ? 'Too many failed CAPTCHA attempts. Lookup paused for 60 seconds.'
+          : 'Security CAPTCHA verification failed. Please enter the characters accurately.'
+      );
       setCaptchaError(true);
       handleRefreshCaptcha();
       return;
@@ -161,6 +179,7 @@ export const PatientHome: React.FC<Props> = ({
           cleanStr(r.patientName) === cleanStr(displayPatient.name)
         );
 
+        clearPortalLookupRateLimit();
         setAuthenticatedPatient(displayPatient);
         setPatientReports(matchedReports.length > 0 ? matchedReports : candidateReports);
         return;
@@ -168,7 +187,7 @@ export const PatientHome: React.FC<Props> = ({
     }
 
     // =========================================================================
-    // 2. SEARCH BY REPORT ID (e.g. "RPT-2026-9053", "9053")
+    // 2. SEARCH BY EXACT REPORT ID (e.g. "RPT-2026-9053")
     // =========================================================================
     const exactReport = reports.find(r => 
       !EXCLUDED_REPORT_IDS.includes(r.id) &&
@@ -177,14 +196,15 @@ export const PatientHome: React.FC<Props> = ({
         r.reportNumber.toUpperCase() === target || 
         r.id.toUpperCase() === target ||
         cleanStr(r.reportNumber) === cleanTarget ||
-        cleanStr(r.id) === cleanTarget ||
-        (cleanDigits.length >= 4 && r.reportNumber.replace(/\D/g, '').endsWith(cleanDigits))
+        cleanStr(r.id) === cleanTarget
       )
     );
 
     if (exactReport || target.startsWith('RPT-') || cleanTarget.startsWith('RPT')) {
       if (!exactReport) {
-        setSearchError(`No diagnostic report found matching Report ID "${rawInput}". Please check the ID printed on your receipt.`);
+        recordPortalLookupFailure();
+        handleRefreshCaptcha();
+        setSearchError(`No diagnostic report found matching Report ID "${rawInput}". Please check the exact ID printed on your receipt.`);
         return;
       }
 
@@ -222,18 +242,18 @@ export const PatientHome: React.FC<Props> = ({
         outstandingBalance: 0
       };
 
+      clearPortalLookupRateLimit();
       setAuthenticatedPatient(patient);
       setPatientReports(allPatientReports.length > 0 ? allPatientReports : [exactReport]);
       return;
     }
 
     // =========================================================================
-    // 3. SEARCH BY APT NUMBER (e.g. "APT-1006", "1006", "APT-1001")
+    // 3. SEARCH BY EXACT APT NUMBER (e.g. "APT-3184")
     // =========================================================================
     const exactAppointment = appointments.find(a => 
       a.id.toUpperCase() === target ||
-      cleanStr(a.id) === cleanTarget ||
-      (cleanDigits.length >= 3 && a.id.replace(/\D/g, '') === cleanDigits)
+      cleanStr(a.id) === cleanTarget
     );
 
     if (exactAppointment || target.startsWith('APT') || cleanTarget.startsWith('APT')) {
@@ -241,7 +261,6 @@ export const PatientHome: React.FC<Props> = ({
       const aptPhone = exactAppointment ? cleanPhone(exactAppointment.mobile) : '';
       const aptName = exactAppointment ? exactAppointment.patientName.toLowerCase().trim() : '';
 
-      // Find patient registered for this appointment or matching phone/name
       const linkedPatients = patients.filter(p => 
         (p.appointmentId && cleanStr(p.appointmentId) === cleanStr(aptId)) ||
         (exactAppointment && exactAppointment.patientId && p.id === exactAppointment.patientId) ||
@@ -292,6 +311,7 @@ export const PatientHome: React.FC<Props> = ({
           outstandingBalance: 0
         });
 
+        clearPortalLookupRateLimit();
         setAuthenticatedPatient(displayPatient);
         setPatientReports(matchedReports);
         return;
@@ -299,17 +319,15 @@ export const PatientHome: React.FC<Props> = ({
     }
 
     // =========================================================================
-    // 4. SEARCH BY PATIENT REFERENCE NUMBER / ID (e.g. "GC-2026-8836", "PAT-8836", "8836")
+    // 4. SEARCH BY EXACT PATIENT REFERENCE NUMBER / ID (e.g. "GC-2026-7419", "PAT-7419")
     // =========================================================================
     const exactPatient = patients.find(p => 
       p.refNumber.toUpperCase() === target || 
       p.id.toUpperCase() === target ||
       cleanStr(p.refNumber) === cleanTarget ||
-      cleanStr(p.id) === cleanTarget ||
-      (cleanDigits.length >= 4 && (p.refNumber.replace(/\D/g, '').endsWith(cleanDigits) || p.id.replace(/\D/g, '').endsWith(cleanDigits)))
+      cleanStr(p.id) === cleanTarget
     );
 
-    // Also check direct reports matching patientRef or patientId
     const directReportsByRef = reports.filter(r => 
       !EXCLUDED_REPORT_IDS.includes(r.id) &&
       !EXCLUDED_REPORT_IDS.includes(r.reportNumber) &&
@@ -317,14 +335,12 @@ export const PatientHome: React.FC<Props> = ({
         r.patientRef.toUpperCase() === target ||
         r.patientId.toUpperCase() === target ||
         cleanStr(r.patientRef) === cleanTarget ||
-        cleanStr(r.patientId) === cleanTarget ||
-        (cleanDigits.length >= 4 && (r.patientRef.replace(/\D/g, '').endsWith(cleanDigits) || r.patientId.replace(/\D/g, '').endsWith(cleanDigits)))
+        cleanStr(r.patientId) === cleanTarget
       )
     );
 
     if (exactPatient || directReportsByRef.length > 0) {
       const patientPhone = exactPatient ? cleanPhone(exactPatient.mobile) : (directReportsByRef[0]?.mobile ? cleanPhone(directReportsByRef[0].mobile) : '');
-      const patientName = exactPatient ? exactPatient.name.toLowerCase().trim() : (directReportsByRef[0]?.patientName ? directReportsByRef[0].patientName.toLowerCase().trim() : '');
 
       const matchedReports = reports.filter(r => 
         !EXCLUDED_REPORT_IDS.includes(r.id) &&
@@ -353,59 +369,29 @@ export const PatientHome: React.FC<Props> = ({
         outstandingBalance: 0
       };
 
+      clearPortalLookupRateLimit();
       setAuthenticatedPatient(displayPatient);
       setPatientReports(matchedReports);
       return;
     }
 
-    // =========================================================================
-    // 5. FALLBACK SEARCH BY PATIENT NAME (if 3+ characters entered)
-    // =========================================================================
-    if (rawInput.length >= 3) {
-      const matchedPatientsByName = patients.filter(p => 
-        p.name.toUpperCase().includes(target) || target.includes(p.name.toUpperCase())
-      );
-      const matchedReportsByName = reports.filter(r => 
-        !EXCLUDED_REPORT_IDS.includes(r.id) &&
-        !EXCLUDED_REPORT_IDS.includes(r.reportNumber) &&
-        (
-          (matchedPatientsByName.some(p => p.id === r.patientId || cleanStr(p.refNumber) === cleanStr(r.patientRef))) ||
-          (cleanStr(r.patientName) === cleanTarget || r.patientName.toUpperCase().includes(target) || target.includes(r.patientName.toUpperCase()))
-        )
-      );
-
-      if (matchedReportsByName.length > 0 || matchedPatientsByName.length > 0) {
-        const displayPatient: Patient = matchedPatientsByName[0] || {
-          id: matchedReportsByName[0].patientId || 'PAT-PORTAL',
-          refNumber: matchedReportsByName[0].patientRef || 'GC-PORTAL',
-          name: matchedReportsByName[0].patientName,
-          dob: '',
-          age: matchedReportsByName[0].age,
-          gender: matchedReportsByName[0].gender,
-          mobile: matchedReportsByName[0].mobile,
-          address: '',
-          city: '',
-          district: '',
-          state: '',
-          pincode: '',
-          registrationDate: matchedReportsByName[0].reportDate,
-          outstandingBalance: 0
-        };
-
-        setAuthenticatedPatient(displayPatient);
-        setPatientReports(matchedReportsByName);
-        return;
-      }
-    }
-
-    // Not found in any format
-    setSearchError(`No diagnostic record found matching "${rawInput}". Please check your Report Number (e.g. RPT-2026-XXXX), Patient Reference (e.g. GC-2026-XXXX), APT Number (e.g. APT-XXXX), or registered Mobile Number.`);
+    // Strict Security Mode: Never allow partial 3-letter name guessing to expose stranger reports
+    recordPortalLookupFailure();
+    handleRefreshCaptcha();
+    setSearchError(`No diagnostic record found matching "${rawInput}". Please enter your full exact Report Number (e.g. RPT-2026-XXXX), Patient Reference (e.g. GC-2026-XXXX), APT Number (e.g. APT-XXXX), or 10-digit Mobile Number.`);
   };
 
   const handleMobileSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setSearchError('');
     setCaptchaError(false);
+
+    const rateCheck = checkPortalLookupRateLimit();
+    if (!rateCheck.allowed) {
+      setSearchError(`Too many unsuccessful report lookup attempts. Please wait ${rateCheck.remainingSeconds} seconds before trying again.`);
+      return;
+    }
+
     const cleanDigits = mobileInput.replace(/\D/g, '').trim();
     const phone10 = cleanDigits.slice(-10);
     if (phone10.length !== 10) {
@@ -419,8 +405,13 @@ export const PatientHome: React.FC<Props> = ({
       return;
     }
 
-    if (captchaInput.trim().toLowerCase() !== captchaCode.toLowerCase()) {
-      setSearchError('Security CAPTCHA verification failed. Please enter the characters exactly as shown.');
+    if (!constantTimeEqual(captchaInput.trim().toLowerCase(), captchaCode.toLowerCase())) {
+      const failRes = recordPortalLookupFailure();
+      setSearchError(
+        failRes.locked
+          ? 'Too many failed CAPTCHA attempts. Lookup paused for 60 seconds.'
+          : 'Security CAPTCHA verification failed. Please enter the characters accurately.'
+      );
       setCaptchaError(true);
       handleRefreshCaptcha();
       return;
@@ -440,6 +431,8 @@ export const PatientHome: React.FC<Props> = ({
     );
 
     if (matchedPatients.length === 0 && candidateReports.length === 0) {
+      recordPortalLookupFailure();
+      handleRefreshCaptcha();
       setSearchError(`No patient or diagnostic report found matching mobile number +91 ${phone10}. Please verify your registered number.`);
       return;
     }
@@ -482,6 +475,7 @@ export const PatientHome: React.FC<Props> = ({
       cleanStr(r.patientName) === cleanStr(displayPatient.name)
     );
 
+    clearPortalLookupRateLimit();
     setAuthenticatedPatient(displayPatient);
     setPatientReports(matchedReports.length > 0 ? matchedReports : candidateReports);
   };

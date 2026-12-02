@@ -196,3 +196,77 @@
     padding: 1.5rem !important;
   }
 }
+
+/* Smooth GPU-composited micro-animations for modals, banners, and toasts */
+@keyframes ldmsFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ldmsZoomIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes ldmsSlideTop {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ldmsSlideBottom {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-in {
+  animation-duration: 180ms;
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  animation-fill-mode: both;
+}
+
+.fade-in {
+  animation-name: ldmsFadeIn;
+}
+
+.zoom-in-95 {
+  animation-name: ldmsZoomIn;
+}
+
+.slide-in-from-top {
+  animation-name: ldmsSlideTop;
+}
+
+.slide-in-from-bottom-2 {
+  animation-name: ldmsSlideBottom;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-in,
+  .transition-opacity,
+  .transition-transform {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,5 +1,18 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import {
+  safeJsonParse,
+  safeStorageSetItem,
+  migrateStaffRecordSecurity,
+  hashPassword,
+  verifyStaffPassword,
+  validateStrongPassword,
+  checkLoginRateLimit,
+  recordFailedLoginAttempt,
+  clearLoginRateLimit,
+  cryptoRandomInt,
+  cryptoRandomToken
+} from '../utils/security';
+import {
   Patient,
   Doctor,
   DiagnosticTest,
@@ -177,7 +190,8 @@ interface LabContextType {
   addStaffMember: (member: Omit<StaffMember, 'id'>) => { success: boolean; error?: string };
   updateStaffMember: (id: string, data: Partial<StaffMember>) => void;
   deleteStaffMember: (id: string) => void;
-  resetStaffPassword: (id: string, newPassword: string) => void;
+  resetStaffPassword: (id: string, newPassword: string) => { success: boolean; error?: string };
+  changeOwnPassword: (currentPassword: string, newPassword: string) => { success: boolean; error?: string };
 
   // Doctors & Referral Management
   addDoctor: (doctor: Omit<Doctor, 'id'> & { id?: string }) => { success: boolean; error?: string };
@@ -309,25 +323,26 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return migrated;
   });
 
-  // Current user & role
-  const [currentRole, setCurrentRole] = useState<UserRole>('SUPER_ADMIN');
+  // Safe localStorage reader helper
+  const readStoredArray = <T,>(key: string, fallback: T[]): T[] => {
+    const parsed = safeJsonParse<T[]>(localStorage.getItem(key), fallback);
+    return Array.isArray(parsed) ? parsed : fallback;
+  };
 
+  // Current user & role (never elevate to admin before authentication)
   const [patients, setPatients] = useState<Patient[]>(sanitizedData.patients);
 
-  const [doctors, setDoctors] = useState<Doctor[]>(() => {
-    const saved = localStorage.getItem('ldms_doctors');
-    return saved ? JSON.parse(saved) : INITIAL_DOCTORS;
-  });
+  const [doctors, setDoctors] = useState<Doctor[]>(() =>
+    readStoredArray('ldms_doctors', INITIAL_DOCTORS)
+  );
 
-  const [tests, setTests] = useState<DiagnosticTest[]>(() => {
-    const saved = localStorage.getItem('ldms_tests');
-    return saved ? JSON.parse(saved) : INITIAL_TESTS;
-  });
+  const [tests, setTests] = useState<DiagnosticTest[]>(() =>
+    readStoredArray('ldms_tests', INITIAL_TESTS)
+  );
 
-  const [packages, setPackages] = useState<TestPackage[]>(() => {
-    const saved = localStorage.getItem('ldms_packages');
-    return saved ? JSON.parse(saved) : INITIAL_PACKAGES;
-  });
+  const [packages, setPackages] = useState<TestPackage[]>(() =>
+    readStoredArray('ldms_packages', INITIAL_PACKAGES)
+  );
 
   const [bookings, setBookings] = useState<TestBooking[]>(sanitizedData.bookings);
 
@@ -343,112 +358,109 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [appointments, setAppointments] = useState<Appointment[]>(sanitizedData.appointments);
 
-  const [inventory, setInventory] = useState<InventoryItem[]>(() => {
-    const saved = localStorage.getItem('ldms_inventory');
-    return saved ? JSON.parse(saved) : INITIAL_INVENTORY;
-  });
+  const [inventory, setInventory] = useState<InventoryItem[]>(() =>
+    readStoredArray('ldms_inventory', INITIAL_INVENTORY)
+  );
 
-  const [equipment, setEquipment] = useState<Equipment[]>(() => {
-    const saved = localStorage.getItem('ldms_equipment');
-    return saved ? JSON.parse(saved) : INITIAL_EQUIPMENT;
-  });
+  const [equipment, setEquipment] = useState<Equipment[]>(() =>
+    readStoredArray('ldms_equipment', INITIAL_EQUIPMENT)
+  );
 
-  const [expenses, setExpenses] = useState<ExpenseRecord[]>(() => {
-    const saved = localStorage.getItem('ldms_expenses');
-    return saved ? JSON.parse(saved) : INITIAL_EXPENSES;
-  });
+  const [expenses, setExpenses] = useState<ExpenseRecord[]>(() =>
+    readStoredArray('ldms_expenses', INITIAL_EXPENSES)
+  );
 
   const [staff, setStaff] = useState<StaffMember[]>(() => {
-    const saved = localStorage.getItem('ldms_staff');
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        if (parsed.length > 0 && parsed[0].parentsName) {
-          return parsed.map((s: StaffMember) => {
-            const pf = s.deductionPf !== undefined ? s.deductionPf : Math.round((s.salaryMonthly || 0) * 0.06);
-            const pt = s.deductionPt !== undefined ? s.deductionPt : ((s.salaryMonthly || 0) > 15000 ? 200 : 0);
-            const tds = s.deductionTds !== undefined ? s.deductionTds : ((s.salaryMonthly || 0) > 100000 ? Math.round((s.salaryMonthly || 0) * 0.05) : 0);
-            const other = s.deductionOther !== undefined ? s.deductionOther : 0;
-            const total = pf + pt + tds + other;
-            const net = Math.max(0, (s.salaryMonthly || 0) - total);
-            return {
-              ...s,
-              signatureUrl: s.signatureUrl || DEFAULT_STAFF_SIGNATURES[s.role] || '',
-              deductionPf: pf,
-              deductionPt: pt,
-              deductionTds: tds,
-              deductionOther: other,
-              totalDeductions: total,
-              netSalaryMonthly: net
-            };
-          });
-        }
-      } catch (e) {}
+    const rawStaff = readStoredArray<StaffMember>('ldms_staff', []);
+    const basePool = rawStaff.length > 0 && rawStaff[0].parentsName ? rawStaff : INITIAL_STAFF;
+    const migrated = basePool.map((s: StaffMember) => {
+      const pf = s.deductionPf !== undefined ? s.deductionPf : Math.round((s.salaryMonthly || 0) * 0.06);
+      const pt = s.deductionPt !== undefined ? s.deductionPt : ((s.salaryMonthly || 0) > 15000 ? 200 : 0);
+      const tds = s.deductionTds !== undefined ? s.deductionTds : ((s.salaryMonthly || 0) > 100000 ? Math.round((s.salaryMonthly || 0) * 0.05) : 0);
+      const other = s.deductionOther !== undefined ? s.deductionOther : 0;
+      const total = pf + pt + tds + other;
+      const net = Math.max(0, (s.salaryMonthly || 0) - total);
+      return migrateStaffRecordSecurity({
+        ...s,
+        signatureUrl: s.signatureUrl || DEFAULT_STAFF_SIGNATURES[s.role] || '',
+        deductionPf: pf,
+        deductionPt: pt,
+        deductionTds: tds,
+        deductionOther: other,
+        totalDeductions: total,
+        netSalaryMonthly: net
+      });
+    });
+    safeStorageSetItem('ldms_staff', JSON.stringify(migrated));
+    return migrated;
+  });
+
+  const [notifications, setNotifications] = useState<NotificationItem[]>(() =>
+    readStoredArray('ldms_notifications', INITIAL_NOTIFICATIONS)
+  );
+
+  const [settings, setSettings] = useState<LabSettings>(() => {
+    const parsed = safeJsonParse<Partial<LabSettings> | null>(localStorage.getItem('ldms_settings'), null);
+    if (parsed && typeof parsed === 'object') {
+      return {
+        ...INITIAL_LAB_SETTINGS,
+        ...parsed,
+        enableBookSampleCollection: parsed.enableBookSampleCollection !== undefined ? parsed.enableBookSampleCollection : true,
+        enableDownloadReports: parsed.enableDownloadReports !== undefined ? parsed.enableDownloadReports : true,
+        sessionTimeoutMinutes: parsed.sessionTimeoutMinutes !== undefined ? parsed.sessionTimeoutMinutes : 30,
+      };
     }
-    return INITIAL_STAFF;
+    return INITIAL_LAB_SETTINGS;
   });
 
   const [currentStaffUser, setCurrentStaffUser] = useState<StaffMember | null>(() => {
-    // When running the website first, DO NOT autologin. First enter login credentials then login.
     if (typeof window === 'undefined') return null;
 
     // Clean up any legacy persistent autologin token
     localStorage.removeItem('ldms_current_staff_id');
 
-    // Only restore session if actively authenticated during this specific browser tab session
     const sessionStaffId = sessionStorage.getItem('ldms_active_session_staff_id');
     if (sessionStaffId && sessionStaffId !== 'LOGGED_OUT') {
-      const savedStaff = localStorage.getItem('ldms_staff');
-      let staffPool = INITIAL_STAFF;
-      if (savedStaff) {
-        try {
-          const parsed = JSON.parse(savedStaff);
-          if (Array.isArray(parsed) && parsed.length > 0) staffPool = parsed;
-        } catch (e) {}
+      // Enforce inactivity timeout across browser reloads
+      const lastActivityTs = Number(sessionStorage.getItem('ldms_last_activity_ts') || '0');
+      const timeoutMins = settings.sessionTimeoutMinutes ?? 30;
+      if (timeoutMins > 0 && lastActivityTs > 0 && Date.now() - lastActivityTs >= timeoutMins * 60 * 1000) {
+        sessionStorage.removeItem('ldms_active_session_staff_id');
+        sessionStorage.removeItem('ldms_admin_active_tab');
+        sessionStorage.setItem('ldms_inactivity_logout', 'true');
+        sessionStorage.setItem('ldms_inactivity_timeout_mins', String(timeoutMins));
+        return null;
       }
-      const match = staffPool.find(s => s.id === sessionStaffId);
-      if (match && match.active !== false) return match;
+
+      const match = staff.find(s => s.id === sessionStaffId);
+      if (match && match.active !== false) {
+        sessionStorage.setItem('ldms_last_activity_ts', String(Date.now()));
+        return migrateStaffRecordSecurity(match);
+      }
     }
 
     return null;
   });
 
-  const [notifications, setNotifications] = useState<NotificationItem[]>(() => {
-    const saved = localStorage.getItem('ldms_notifications');
-    return saved ? JSON.parse(saved) : INITIAL_NOTIFICATIONS;
-  });
+  const [currentRole, setCurrentRole] = useState<UserRole>(() =>
+    currentStaffUser?.role || 'PATIENT'
+  );
 
-  const [settings, setSettings] = useState<LabSettings>(() => {
-    const saved = localStorage.getItem('ldms_settings');
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        return {
-          ...INITIAL_LAB_SETTINGS,
-          ...parsed,
-          enableBookSampleCollection: parsed.enableBookSampleCollection !== undefined ? parsed.enableBookSampleCollection : true,
-          enableDownloadReports: parsed.enableDownloadReports !== undefined ? parsed.enableDownloadReports : true,
-          sessionTimeoutMinutes: parsed.sessionTimeoutMinutes !== undefined ? parsed.sessionTimeoutMinutes : 30,
-        };
-      } catch (e) {}
-    }
-    return INITIAL_LAB_SETTINGS;
-  });
-
-  const [dispatchedSms, setDispatchedSms] = useState<DispatchedSms[]>(() => {
-    const saved = localStorage.getItem('ldms_dispatched_sms');
-    return saved ? JSON.parse(saved) : INITIAL_DISPATCHED_SMS;
-  });
+  const [dispatchedSms, setDispatchedSms] = useState<DispatchedSms[]>(() =>
+    readStoredArray('ldms_dispatched_sms', INITIAL_DISPATCHED_SMS)
+  );
 
   const [smsGatewaySettings, setSmsGatewaySettings] = useState<SmsGatewaySettings>(() => {
-    const saved = localStorage.getItem('ldms_sms_gateway_settings');
-    return saved ? JSON.parse(saved) : INITIAL_SMS_GATEWAY_SETTINGS;
+    const parsed = safeJsonParse<Partial<SmsGatewaySettings> | null>(
+      localStorage.getItem('ldms_sms_gateway_settings'),
+      null
+    );
+    return parsed ? { ...INITIAL_SMS_GATEWAY_SETTINGS, ...parsed } : INITIAL_SMS_GATEWAY_SETTINGS;
   });
 
-  const [bulkSalaryVouchers, setBulkSalaryVouchers] = useState<BulkSalaryDisbursementVoucher[]>(() => {
-    const saved = localStorage.getItem('ldms_bulk_salary_vouchers');
-    return saved ? JSON.parse(saved) : INITIAL_BULK_SALARY_VOUCHERS;
-  });
+  const [bulkSalaryVouchers, setBulkSalaryVouchers] = useState<BulkSalaryDisbursementVoucher[]>(() =>
+    readStoredArray('ldms_bulk_salary_vouchers', INITIAL_BULK_SALARY_VOUCHERS)
+  );
 
   const [activeOtpSessions, setActiveOtpSessions] = useState<Record<string, ActiveOtpSession>>({});
   const [latestDispatchedSms, setLatestDispatchedSms] = useState<DispatchedSms | null>(null);
@@ -476,34 +488,43 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     dispatchedSms
   });
 
-  // Save to localStorage on state changes
-  useEffect(() => { localStorage.setItem('ldms_patients', JSON.stringify(patients)); }, [patients]);
-  useEffect(() => { localStorage.setItem('ldms_doctors', JSON.stringify(doctors)); }, [doctors]);
-  useEffect(() => { localStorage.setItem('ldms_tests', JSON.stringify(tests)); }, [tests]);
-  useEffect(() => { localStorage.setItem('ldms_packages', JSON.stringify(packages)); }, [packages]);
-  useEffect(() => { localStorage.setItem('ldms_bookings', JSON.stringify(bookings)); }, [bookings]);
-  useEffect(() => { localStorage.setItem('ldms_samples', JSON.stringify(samples)); }, [samples]);
-  useEffect(() => { localStorage.setItem('ldms_reports', JSON.stringify(reports)); }, [reports]);
-  useEffect(() => { localStorage.setItem('ldms_appointments', JSON.stringify(appointments)); }, [appointments]);
-  useEffect(() => { localStorage.setItem('ldms_inventory', JSON.stringify(inventory)); }, [inventory]);
-  useEffect(() => { localStorage.setItem('ldms_equipment', JSON.stringify(equipment)); }, [equipment]);
-  useEffect(() => { localStorage.setItem('ldms_expenses', JSON.stringify(expenses)); }, [expenses]);
-  useEffect(() => { localStorage.setItem('ldms_staff', JSON.stringify(staff)); }, [staff]);
-  useEffect(() => { localStorage.setItem('ldms_notifications', JSON.stringify(notifications)); }, [notifications]);
-  useEffect(() => { localStorage.setItem('ldms_settings', JSON.stringify(settings)); }, [settings]);
-  useEffect(() => { localStorage.setItem('ldms_dispatched_sms', JSON.stringify(dispatchedSms)); }, [dispatchedSms]);
-  useEffect(() => { localStorage.setItem('ldms_sms_gateway_settings', JSON.stringify(smsGatewaySettings)); }, [smsGatewaySettings]);
-  useEffect(() => { localStorage.setItem('ldms_bulk_salary_vouchers', JSON.stringify(bulkSalaryVouchers)); }, [bulkSalaryVouchers]);
+  // Save to localStorage on state changes safely without crashing or stalling initial mount
+  useEffect(() => { safeStorageSetItem('ldms_patients', JSON.stringify(patients)); }, [patients]);
+  useEffect(() => { safeStorageSetItem('ldms_doctors', JSON.stringify(doctors)); }, [doctors]);
+  useEffect(() => { safeStorageSetItem('ldms_tests', JSON.stringify(tests)); }, [tests]);
+  useEffect(() => { safeStorageSetItem('ldms_packages', JSON.stringify(packages)); }, [packages]);
+  useEffect(() => { safeStorageSetItem('ldms_bookings', JSON.stringify(bookings)); }, [bookings]);
+  useEffect(() => { safeStorageSetItem('ldms_samples', JSON.stringify(samples)); }, [samples]);
+  useEffect(() => { safeStorageSetItem('ldms_reports', JSON.stringify(reports)); }, [reports]);
+  useEffect(() => { safeStorageSetItem('ldms_appointments', JSON.stringify(appointments)); }, [appointments]);
+  useEffect(() => { safeStorageSetItem('ldms_inventory', JSON.stringify(inventory)); }, [inventory]);
+  useEffect(() => { safeStorageSetItem('ldms_equipment', JSON.stringify(equipment)); }, [equipment]);
+  useEffect(() => { safeStorageSetItem('ldms_expenses', JSON.stringify(expenses)); }, [expenses]);
+  useEffect(() => { safeStorageSetItem('ldms_staff', JSON.stringify(staff)); }, [staff]);
+  useEffect(() => { safeStorageSetItem('ldms_notifications', JSON.stringify(notifications)); }, [notifications]);
+  useEffect(() => { safeStorageSetItem('ldms_settings', JSON.stringify(settings)); }, [settings]);
+  useEffect(() => { safeStorageSetItem('ldms_dispatched_sms', JSON.stringify(dispatchedSms)); }, [dispatchedSms]);
+  useEffect(() => { safeStorageSetItem('ldms_sms_gateway_settings', JSON.stringify(smsGatewaySettings)); }, [smsGatewaySettings]);
+  useEffect(() => { safeStorageSetItem('ldms_bulk_salary_vouchers', JSON.stringify(bulkSalaryVouchers)); }, [bulkSalaryVouchers]);
 
-  // Synchronize updates across open browser tabs (e.g. Admin Portal -> Patient Portal)
+  const isPullingRef = useRef(false);
+
+  // Synchronize updates across open browser tabs cleanly (debounced to avoid thrashing)
   useEffect(() => {
+    let storageTimer: ReturnType<typeof setTimeout> | null = null;
     const handleStorageSync = (e: StorageEvent) => {
-      if (e.key && e.key.startsWith('ldms_')) {
-        refreshData();
+      if (e.key && e.key.startsWith('ldms_') && !e.key.startsWith('ldms_sec_')) {
+        if (storageTimer) clearTimeout(storageTimer);
+        storageTimer = setTimeout(() => {
+          refreshData();
+        }, 150);
       }
     };
     window.addEventListener('storage', handleStorageSync);
-    return () => window.removeEventListener('storage', handleStorageSync);
+    return () => {
+      if (storageTimer) clearTimeout(storageTimer);
+      window.removeEventListener('storage', handleStorageSync);
+    };
   }, []);
 
   // Initial Supabase cloud database hydration / seed
@@ -943,7 +964,7 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       type: 'PAYMENT',
       timestamp: new Date().toISOString(),
       read: false,
-      linkTab: 'billing'
+      linkTab: 'booking'
     };
     setNotifications(prev => [newNotif, ...prev]);
 
@@ -967,7 +988,7 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const previousBalance = patient.outstandingBalance || 0;
     const newBalance = Math.max(0, previousBalance - amountPaid);
-    const receiptNum = `RCP-2026-${Math.floor(10000 + Math.random() * 90000)}`;
+    const receiptNum = `RCP-2026-${10000 + cryptoRandomInt(90000)}`;
 
     // 1. Update patient outstanding balance and payment status
     updatePatient(patientId, { 
@@ -1147,7 +1168,7 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             });
           } else {
             initialTestGroups.push({
-              testId: `TEST-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+              testId: `TEST-${Date.now()}-${cryptoRandomToken(3)}`,
               testName: tName,
               category: 'General Pathology',
               parameters: [
@@ -1188,7 +1209,7 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           reportDate: new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }),
           status: 'PENDING_ENTRY',
           technicianName: 'Ramesh Patel, DMLT',
-          qrCodeVerificationUrl: `https://gcpathology.in/verify?rpt=${reportNum}&auth=${Math.random().toString(36).substring(2, 10)}`,
+          qrCodeVerificationUrl: `https://labcare-diagnostics.netlify.app/reports?rpt=${reportNum}&auth=${cryptoRandomToken(8)}`,
           version: 1,
           downloadCount: 0,
           clinicalRemarks: '',
@@ -1212,7 +1233,7 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         type: 'SAMPLE',
         timestamp: new Date().toISOString(),
         read: false,
-        linkTab: 'results'
+        linkTab: 'result-entry'
       };
       setNotifications(prev => [notif, ...prev]);
     }
@@ -1818,23 +1839,34 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const addStaffMember = (memberData: Omit<StaffMember, 'id'>) => {
+    const activeRole = currentStaffUser?.role;
+    if (!currentStaffUser || (activeRole !== 'SUPER_ADMIN' && activeRole !== 'LAB_ADMIN')) {
+      return { success: false, error: 'Unauthorized: Only an authenticated Administrator can create staff accounts.' };
+    }
     if (staff.some(s => s.employeeId.toLowerCase() === memberData.employeeId.toLowerCase())) {
       return { success: false, error: `Employee ID ${memberData.employeeId} already exists.` };
     }
     if (staff.some(s => s.email.toLowerCase() === memberData.email.toLowerCase())) {
       return { success: false, error: `Login email ${memberData.email} is already in use.` };
     }
-    const newMember: StaffMember = {
+    const pwdCheck = validateStrongPassword(memberData.loginPassword);
+    if (!pwdCheck.valid) {
+      return { success: false, error: pwdCheck.error };
+    }
+
+    const newMember: StaffMember = migrateStaffRecordSecurity({
       ...memberData,
+      passwordHash: hashPassword(memberData.loginPassword),
+      loginPassword: '',
       signatureUrl: memberData.signatureUrl || DEFAULT_STAFF_SIGNATURES[memberData.role] || '',
       id: `STF-${Date.now().toString().slice(-4)}`
-    };
+    });
     setStaff(prev => [newMember, ...prev]);
 
     const notif: NotificationItem = {
       id: `NOTIF-${Date.now()}`,
       title: 'New Staff / Admin Account Created',
-      message: `${newMember.name} registered as ${newMember.designation} (${newMember.employeeId}).`,
+      message: `${newMember.name} registered as ${newMember.designation} (${newMember.employeeId}) under encrypted credentials.`,
       type: 'INFO',
       timestamp: new Date().toISOString(),
       read: false,
@@ -1846,105 +1878,235 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateStaffMember = (id: string, data: Partial<StaffMember>) => {
-    setStaff(prev => prev.map(s => s.id === id ? { ...s, ...data } : s));
+    if (!currentStaffUser) return;
+    const isAdmin = currentStaffUser.role === 'SUPER_ADMIN' || currentStaffUser.role === 'LAB_ADMIN';
+    if (!isAdmin && currentStaffUser.id !== id) return;
+
+    const sanitizedData: Partial<StaffMember> = { ...data };
+    if (!isAdmin) {
+      delete sanitizedData.role;
+      delete sanitizedData.active;
+      delete sanitizedData.permissions;
+    }
+
+    if (sanitizedData.loginPassword && sanitizedData.loginPassword.trim().length > 0) {
+      sanitizedData.passwordHash = hashPassword(sanitizedData.loginPassword.trim());
+    }
+    delete sanitizedData.loginPassword;
+
+    setStaff(prev =>
+      prev.map(s =>
+        s.id === id
+          ? migrateStaffRecordSecurity({
+              ...s,
+              ...sanitizedData,
+              loginPassword: ''
+            })
+          : s
+      )
+    );
     if (currentStaffUser?.id === id) {
-      setCurrentStaffUser(prev => prev ? { ...prev, ...data } : null);
+      setCurrentStaffUser(prev =>
+        prev
+          ? migrateStaffRecordSecurity({
+              ...prev,
+              ...sanitizedData,
+              loginPassword: ''
+            })
+          : null
+      );
     }
   };
 
   const deleteStaffMember = (id: string) => {
+    const activeRole = currentStaffUser?.role;
+    if (!currentStaffUser || (activeRole !== 'SUPER_ADMIN' && activeRole !== 'LAB_ADMIN')) return;
     setStaff(prev => prev.filter(s => s.id !== id));
   };
 
   const resetStaffPassword = (id: string, newPassword: string) => {
-    setStaff(prev => prev.map(s => s.id === id ? { ...s, loginPassword: newPassword } : s));
-    if (currentStaffUser?.id === id) {
-      setCurrentStaffUser(prev => prev ? { ...prev, loginPassword: newPassword } : null);
+    const activeRole = currentStaffUser?.role;
+    if (!currentStaffUser || (activeRole !== 'SUPER_ADMIN' && activeRole !== 'LAB_ADMIN')) {
+      return { success: false, error: 'Unauthorized: Only an authenticated Super Admin can reset staff passwords.' };
     }
+    const pwdCheck = validateStrongPassword(newPassword);
+    if (!pwdCheck.valid) {
+      return { success: false, error: pwdCheck.error };
+    }
+
+    const nextHash = hashPassword(newPassword.trim());
+    const target = staff.find(s => s.id === id);
+    if (target) {
+      clearLoginRateLimit(target.email);
+      clearLoginRateLimit(target.mobile);
+    }
+
+    setStaff(prev =>
+      prev.map(s => (s.id === id ? { ...s, passwordHash: nextHash, loginPassword: '' } : s))
+    );
+    if (currentStaffUser?.id === id) {
+      setCurrentStaffUser(prev => (prev ? { ...prev, passwordHash: nextHash, loginPassword: '' } : null));
+    }
+    const notif: NotificationItem = {
+      id: `NOTIF-${Date.now()}`,
+      title: 'Security Alert: Staff Password Reset',
+      message: `Password for ${target?.name || id} was updated by ${currentStaffUser.name}.`,
+      type: 'INFO',
+      timestamp: new Date().toISOString(),
+      read: false,
+      linkTab: 'admin-staff'
+    };
+    setNotifications(prev => [notif, ...prev]);
+    return { success: true };
+  };
+
+  const changeOwnPassword = (currentPassword: string, newPassword: string) => {
+    if (!currentStaffUser) {
+      return { success: false, error: 'You must be signed in to change your password.' };
+    }
+    const liveSelf = staff.find(s => s.id === currentStaffUser.id) || currentStaffUser;
+    if (!verifyStaffPassword(liveSelf, currentPassword)) {
+      return { success: false, error: 'Current password is incorrect.' };
+    }
+    const pwdCheck = validateStrongPassword(newPassword);
+    if (!pwdCheck.valid) {
+      return { success: false, error: pwdCheck.error };
+    }
+    const nextHash = hashPassword(newPassword.trim());
+    setStaff(prev =>
+      prev.map(s => (s.id === liveSelf.id ? { ...s, passwordHash: nextHash, loginPassword: '' } : s))
+    );
+    setCurrentStaffUser(prev => (prev ? { ...prev, passwordHash: nextHash, loginPassword: '' } : null));
+    clearLoginRateLimit(liveSelf.email);
+    clearLoginRateLimit(liveSelf.mobile);
+    return { success: true };
   };
 
   const loginStaffUser = (emailOrMobile: string, pass: string) => {
     const clean = emailOrMobile.trim().toLowerCase();
-    const cleanMobile = emailOrMobile.replace(/\D/g, '');
+    const cleanMobile = emailOrMobile.replace(/\D/g, '').slice(-10);
+
+    const rateCheck = checkLoginRateLimit(clean || cleanMobile);
+    if (!rateCheck.allowed) {
+      const mins = Math.floor(rateCheck.remainingSeconds / 60);
+      const secs = rateCheck.remainingSeconds % 60;
+      return {
+        success: false,
+        error: `Security lockout active after repeated failed logins. Try again in ${mins}m ${secs}s.`
+      };
+    }
+
     const user = staff.find(s => 
       s.email.toLowerCase() === clean || 
-      (cleanMobile.length >= 10 && s.mobile === cleanMobile)
+      (cleanMobile.length >= 10 && s.mobile.slice(-10) === cleanMobile)
     );
 
     if (!user) {
-      return { success: false, error: 'No personnel record found matching this login email or mobile number.' };
+      const failRes = recordFailedLoginAttempt(clean || cleanMobile);
+      return {
+        success: false,
+        error: failRes.locked
+          ? 'Too many failed sign-in attempts. Login locked for 5 minutes.'
+          : `Invalid login credentials. ${failRes.attemptsRemaining} attempt(s) left before temporary lockout.`
+      };
     }
 
     if (user.active === false) {
       return { success: false, error: 'This personnel account is currently deactivated. Please contact Super Admin.' };
     }
 
-    if (user.loginPassword !== pass) {
-      return { success: false, error: 'Incorrect login password. Please check and try again.' };
+    if (!verifyStaffPassword(user, pass)) {
+      const failRes = recordFailedLoginAttempt(clean || cleanMobile);
+      if (failRes.locked) {
+        const lockNotif: NotificationItem = {
+          id: `NOTIF-${Date.now()}`,
+          title: 'Security Lockout Triggered',
+          message: `5 consecutive failed sign-in attempts detected for ${user.email}. Account login temporarily locked for 5 minutes.`,
+          type: 'CRITICAL',
+          timestamp: new Date().toISOString(),
+          read: false,
+          linkTab: 'admin-staff'
+        };
+        setNotifications(prev => [lockNotif, ...prev]);
+      }
+      return {
+        success: false,
+        error: failRes.locked
+          ? 'Security lockout activated after 5 failed attempts. Please wait 5 minutes or contact Super Admin.'
+          : `Incorrect login password. ${failRes.attemptsRemaining} attempt(s) remaining before security lockout.`
+      };
     }
 
-    setCurrentStaffUser(user);
-    setCurrentRole(user.role);
-    sessionStorage.setItem('ldms_active_session_staff_id', user.id);
+    clearLoginRateLimit(clean || cleanMobile);
+    clearLoginRateLimit(user.email);
+    const securedUser = migrateStaffRecordSecurity(user);
+    if (!user.passwordHash || user.loginPassword) {
+      setStaff(prev => prev.map(s => (s.id === user.id ? securedUser : s)));
+    }
+
+    setCurrentStaffUser(securedUser);
+    setCurrentRole(securedUser.role);
+    sessionStorage.setItem('ldms_active_session_staff_id', securedUser.id);
+    sessionStorage.setItem('ldms_last_activity_ts', String(Date.now()));
     sessionStorage.removeItem('ldms_admin_active_tab');
     localStorage.removeItem('ldms_current_staff_id');
-    return { success: true, staff: user };
+    return { success: true, staff: securedUser };
   };
 
   const logoutStaffUser = () => {
     setCurrentStaffUser(null);
+    setCurrentRole('PATIENT');
     sessionStorage.removeItem('ldms_active_session_staff_id');
     sessionStorage.removeItem('ldms_admin_active_tab');
+    sessionStorage.removeItem('ldms_appointments_subtab');
+    sessionStorage.removeItem('ldms_last_activity_ts');
     sessionStorage.setItem('ldms_active_session_staff_id', 'LOGGED_OUT');
     localStorage.removeItem('ldms_current_staff_id');
   };
 
   const refreshData = () => {
     try {
-      const p = localStorage.getItem('ldms_patients');
-      if (p) setPatients(JSON.parse(p));
-      const d = localStorage.getItem('ldms_doctors');
-      if (d) setDoctors(JSON.parse(d));
-      const b = localStorage.getItem('ldms_bookings');
-      if (b) {
-        const raw: TestBooking[] = JSON.parse(b);
-        setBookings(raw.filter(item => !EXCLUDED_INVOICE_NUMBERS.includes(item.invoiceNumber)));
+      const p = safeJsonParse<Patient[] | null>(localStorage.getItem('ldms_patients'), null);
+      if (Array.isArray(p)) setPatients(p);
+      const d = safeJsonParse<Doctor[] | null>(localStorage.getItem('ldms_doctors'), null);
+      if (Array.isArray(d)) setDoctors(d);
+      const b = safeJsonParse<TestBooking[] | null>(localStorage.getItem('ldms_bookings'), null);
+      if (Array.isArray(b)) {
+        setBookings(b.filter(item => !EXCLUDED_INVOICE_NUMBERS.includes(item.invoiceNumber)));
       }
-      const s = localStorage.getItem('ldms_samples');
-      if (s) setSamples(JSON.parse(s));
-      const r = localStorage.getItem('ldms_reports');
-      if (r) {
-        const rawReports: DiagnosticReport[] = JSON.parse(r);
-        setReports(rawReports.filter(item => !EXCLUDED_REPORT_IDS.includes(item.id) && !EXCLUDED_REPORT_IDS.includes(item.reportNumber)));
+      const s = safeJsonParse<DiagnosticSample[] | null>(localStorage.getItem('ldms_samples'), null);
+      if (Array.isArray(s)) setSamples(s);
+      const r = safeJsonParse<DiagnosticReport[] | null>(localStorage.getItem('ldms_reports'), null);
+      if (Array.isArray(r)) {
+        setReports(r.filter(item => !EXCLUDED_REPORT_IDS.includes(item.id) && !EXCLUDED_REPORT_IDS.includes(item.reportNumber)));
       }
-      const a = localStorage.getItem('ldms_appointments');
-      if (a) setAppointments(JSON.parse(a));
-      const inv = localStorage.getItem('ldms_inventory');
-      if (inv) setInventory(JSON.parse(inv));
-      const eq = localStorage.getItem('ldms_equipment');
-      if (eq) setEquipment(JSON.parse(eq));
-      const exp = localStorage.getItem('ldms_expenses');
-      if (exp) setExpenses(JSON.parse(exp));
-      const bsv = localStorage.getItem('ldms_bulk_salary_vouchers');
-      if (bsv) setBulkSalaryVouchers(JSON.parse(bsv));
-      const stf = localStorage.getItem('ldms_staff');
-      if (stf) setStaff(JSON.parse(stf));
-      const notif = localStorage.getItem('ldms_notifications');
-      if (notif) setNotifications(JSON.parse(notif));
-      const set = localStorage.getItem('ldms_settings');
-      if (set) {
-        const parsed = JSON.parse(set);
+      const a = safeJsonParse<Appointment[] | null>(localStorage.getItem('ldms_appointments'), null);
+      if (Array.isArray(a)) setAppointments(a);
+      const inv = safeJsonParse<InventoryItem[] | null>(localStorage.getItem('ldms_inventory'), null);
+      if (Array.isArray(inv)) setInventory(inv);
+      const eq = safeJsonParse<Equipment[] | null>(localStorage.getItem('ldms_equipment'), null);
+      if (Array.isArray(eq)) setEquipment(eq);
+      const exp = safeJsonParse<ExpenseRecord[] | null>(localStorage.getItem('ldms_expenses'), null);
+      if (Array.isArray(exp)) setExpenses(exp);
+      const bsv = safeJsonParse<BulkSalaryDisbursementVoucher[] | null>(localStorage.getItem('ldms_bulk_salary_vouchers'), null);
+      if (Array.isArray(bsv)) setBulkSalaryVouchers(bsv);
+      const stf = safeJsonParse<StaffMember[] | null>(localStorage.getItem('ldms_staff'), null);
+      if (Array.isArray(stf)) setStaff(stf.map(migrateStaffRecordSecurity));
+      const notif = safeJsonParse<NotificationItem[] | null>(localStorage.getItem('ldms_notifications'), null);
+      if (Array.isArray(notif)) setNotifications(notif);
+      const parsedSet = safeJsonParse<Partial<LabSettings> | null>(localStorage.getItem('ldms_settings'), null);
+      if (parsedSet && typeof parsedSet === 'object') {
         setSettings({
           ...INITIAL_LAB_SETTINGS,
-          ...parsed,
-          enableBookSampleCollection: parsed.enableBookSampleCollection !== undefined ? parsed.enableBookSampleCollection : true,
-          enableDownloadReports: parsed.enableDownloadReports !== undefined ? parsed.enableDownloadReports : true,
+          ...parsedSet,
+          enableBookSampleCollection: parsedSet.enableBookSampleCollection !== undefined ? parsedSet.enableBookSampleCollection : true,
+          enableDownloadReports: parsedSet.enableDownloadReports !== undefined ? parsedSet.enableDownloadReports : true,
         });
       }
     } catch (e) {
       console.error('Error refreshing LDMS master state:', e);
     }
-    if (supabaseReadyRef.current) {
+    if (supabaseReadyRef.current && !isPullingRef.current) {
       void pullFromSupabase();
     }
   };
@@ -1970,102 +2132,116 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const pullFromSupabase = async (): Promise<SupabaseSyncStatus> => {
-    setSupabaseStatus(prev => ({ ...prev, state: 'SYNCING', errorMessage: undefined }));
+    if (isPullingRef.current) {
+      return supabaseStatus;
+    }
+    isPullingRef.current = true;
+    try {
+      setSupabaseStatus(prev => ({ ...prev, state: 'SYNCING', errorMessage: undefined }));
 
-    // Flush any unsynced local mutations before pulling so Refresh never drops recent bookings/samples
-    if (supabaseReadyRef.current) {
-      const localSnapshot = latestDataRef.current;
-      const isDirty =
-        JSON.stringify(localSnapshot.patients) !== syncedJsonRef.current.patients ||
-        JSON.stringify(localSnapshot.appointments) !== syncedJsonRef.current.appointments ||
-        JSON.stringify(localSnapshot.bookings) !== syncedJsonRef.current.bookings ||
-        JSON.stringify(localSnapshot.samples) !== syncedJsonRef.current.samples ||
-        JSON.stringify(localSnapshot.reports) !== syncedJsonRef.current.reports ||
-        JSON.stringify(localSnapshot.dispatchedSms) !== syncedJsonRef.current.dispatched_sms;
-      if (isDirty) {
-        const flushed = await pushAllPatientDomainDataToSupabase(localSnapshot);
-        if (flushed.state === 'CONNECTED') {
-          syncedJsonRef.current = {
-            patients: JSON.stringify(localSnapshot.patients),
-            appointments: JSON.stringify(localSnapshot.appointments),
-            bookings: JSON.stringify(localSnapshot.bookings),
-            samples: JSON.stringify(localSnapshot.samples),
-            reports: JSON.stringify(localSnapshot.reports),
-            dispatched_sms: JSON.stringify(localSnapshot.dispatchedSms)
-          };
+      // Flush any unsynced local mutations before pulling so Refresh never drops recent bookings/samples
+      if (supabaseReadyRef.current) {
+        const localSnapshot = latestDataRef.current;
+        const isDirty =
+          JSON.stringify(localSnapshot.patients) !== syncedJsonRef.current.patients ||
+          JSON.stringify(localSnapshot.appointments) !== syncedJsonRef.current.appointments ||
+          JSON.stringify(localSnapshot.bookings) !== syncedJsonRef.current.bookings ||
+          JSON.stringify(localSnapshot.samples) !== syncedJsonRef.current.samples ||
+          JSON.stringify(localSnapshot.reports) !== syncedJsonRef.current.reports ||
+          JSON.stringify(localSnapshot.dispatchedSms) !== syncedJsonRef.current.dispatched_sms;
+        if (isDirty) {
+          const flushed = await pushAllPatientDomainDataToSupabase(localSnapshot);
+          if (flushed.state === 'CONNECTED') {
+            syncedJsonRef.current = {
+              patients: JSON.stringify(localSnapshot.patients),
+              appointments: JSON.stringify(localSnapshot.appointments),
+              bookings: JSON.stringify(localSnapshot.bookings),
+              samples: JSON.stringify(localSnapshot.samples),
+              reports: JSON.stringify(localSnapshot.reports),
+              dispatched_sms: JSON.stringify(localSnapshot.dispatchedSms)
+            };
+          }
         }
       }
-    }
 
-    const res = await fetchAllPatientDomainData();
-    if (res.status.state !== 'CONNECTED') {
+      const res = await fetchAllPatientDomainData();
+      if (res.status.state !== 'CONNECTED') {
+        setSupabaseStatus(res.status);
+        return res.status;
+      }
+
+      const cleanRemotePatients = res.patients.filter(p => !isDummyPatient(p));
+      const cleanRemoteApts = res.appointments.filter(a => !isDummyAppointment(a));
+      const cleanRemoteBookings = res.bookings.filter(
+        b => !EXCLUDED_INVOICE_NUMBERS.includes(b.invoiceNumber) && !isDummyBooking(b)
+      );
+      const cleanRemoteSamples = res.samples.filter(s => !isDummySample(s));
+      const cleanRemoteReports = res.reports.filter(
+        r => !EXCLUDED_REPORT_IDS.includes(r.id) && !EXCLUDED_REPORT_IDS.includes(r.reportNumber) && !isDummyReport(r)
+      );
+
+      const totalRemote =
+        cleanRemotePatients.length +
+        cleanRemoteApts.length +
+        cleanRemoteBookings.length +
+        cleanRemoteSamples.length +
+        cleanRemoteReports.length;
+
+      const localData = latestDataRef.current;
+      const totalLocal =
+        localData.patients.length +
+        localData.appointments.length +
+        localData.bookings.length +
+        localData.samples.length +
+        localData.reports.length;
+
+      if (
+        !supabaseReadyRef.current &&
+        totalRemote === 0 &&
+        res.dispatchedSms.length === 0 &&
+        (totalLocal > 0 || localData.dispatchedSms.length > 0)
+      ) {
+        return await syncToSupabase();
+      }
+
+      syncedJsonRef.current = {
+        patients: JSON.stringify(cleanRemotePatients),
+        appointments: JSON.stringify(cleanRemoteApts),
+        bookings: JSON.stringify(cleanRemoteBookings),
+        samples: JSON.stringify(cleanRemoteSamples),
+        reports: JSON.stringify(cleanRemoteReports),
+        dispatched_sms: JSON.stringify(res.dispatchedSms)
+      };
+
+      supabaseReadyRef.current = true;
+      safeStorageSetItem('ldms_supabase_connected_once', 'true');
+
+      setPatients(cleanRemotePatients);
+      setAppointments(cleanRemoteApts);
+      setBookings(cleanRemoteBookings);
+      setSamples(cleanRemoteSamples);
+      setReports(cleanRemoteReports);
+      setDispatchedSms(res.dispatchedSms);
+
       setSupabaseStatus(res.status);
       return res.status;
+    } finally {
+      isPullingRef.current = false;
     }
-
-    const cleanRemotePatients = res.patients.filter(p => !isDummyPatient(p));
-    const cleanRemoteApts = res.appointments.filter(a => !isDummyAppointment(a));
-    const cleanRemoteBookings = res.bookings.filter(
-      b => !EXCLUDED_INVOICE_NUMBERS.includes(b.invoiceNumber) && !isDummyBooking(b)
-    );
-    const cleanRemoteSamples = res.samples.filter(s => !isDummySample(s));
-    const cleanRemoteReports = res.reports.filter(
-      r => !EXCLUDED_REPORT_IDS.includes(r.id) && !EXCLUDED_REPORT_IDS.includes(r.reportNumber) && !isDummyReport(r)
-    );
-
-    const totalRemote =
-      cleanRemotePatients.length +
-      cleanRemoteApts.length +
-      cleanRemoteBookings.length +
-      cleanRemoteSamples.length +
-      cleanRemoteReports.length;
-
-    const localData = latestDataRef.current;
-    const totalLocal =
-      localData.patients.length +
-      localData.appointments.length +
-      localData.bookings.length +
-      localData.samples.length +
-      localData.reports.length;
-
-    if (
-      !supabaseReadyRef.current &&
-      totalRemote === 0 &&
-      res.dispatchedSms.length === 0 &&
-      (totalLocal > 0 || localData.dispatchedSms.length > 0)
-    ) {
-      return await syncToSupabase();
-    }
-
-    syncedJsonRef.current = {
-      patients: JSON.stringify(cleanRemotePatients),
-      appointments: JSON.stringify(cleanRemoteApts),
-      bookings: JSON.stringify(cleanRemoteBookings),
-      samples: JSON.stringify(cleanRemoteSamples),
-      reports: JSON.stringify(cleanRemoteReports),
-      dispatched_sms: JSON.stringify(res.dispatchedSms)
-    };
-
-    supabaseReadyRef.current = true;
-    localStorage.setItem('ldms_supabase_connected_once', 'true');
-
-    setPatients(cleanRemotePatients);
-    setAppointments(cleanRemoteApts);
-    setBookings(cleanRemoteBookings);
-    setSamples(cleanRemoteSamples);
-    setReports(cleanRemoteReports);
-    setDispatchedSms(res.dispatchedSms);
-
-    setSupabaseStatus(res.status);
-    return res.status;
   };
 
   const switchStaffUser = (staffId: string) => {
+    const activeRole = currentStaffUser?.role;
+    if (!currentStaffUser || (activeRole !== 'SUPER_ADMIN' && activeRole !== 'LAB_ADMIN')) {
+      return;
+    }
     const match = staff.find(s => s.id === staffId);
     if (match && match.active !== false) {
-      setCurrentStaffUser(match);
-      setCurrentRole(match.role);
-      sessionStorage.setItem('ldms_active_session_staff_id', match.id);
+      const secured = migrateStaffRecordSecurity(match);
+      setCurrentStaffUser(secured);
+      setCurrentRole(secured.role);
+      sessionStorage.setItem('ldms_active_session_staff_id', secured.id);
+      sessionStorage.setItem('ldms_last_activity_ts', String(Date.now()));
       sessionStorage.removeItem('ldms_admin_active_tab');
       localStorage.removeItem('ldms_current_staff_id');
     }
@@ -2327,10 +2503,11 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setEquipment(INITIAL_EQUIPMENT);
     setExpenses(INITIAL_EXPENSES);
     setBulkSalaryVouchers(INITIAL_BULK_SALARY_VOUCHERS);
-    setStaff(INITIAL_STAFF);
+    setStaff(INITIAL_STAFF.map(migrateStaffRecordSecurity));
     setNotifications(INITIAL_NOTIFICATIONS);
     setSettings(INITIAL_LAB_SETTINGS);
     setCurrentStaffUser(null);
+    setCurrentRole('PATIENT');
   };
 
   return (
@@ -2410,6 +2587,7 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateStaffMember,
         deleteStaffMember,
         resetStaffPassword,
+        changeOwnPassword,
         updateSettings,
         markNotificationRead,
         clearAllNotifications,

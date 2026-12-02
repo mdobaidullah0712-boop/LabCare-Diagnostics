@@ -33,6 +33,7 @@ import {
 import { BarcodeGenerator } from '../common/BarcodeGenerator';
 import { printIsolatedContent } from '../../utils/printUtils';
 import { generateSampleAccessionCardOnlyHtml } from '../../utils/printTemplates';
+import { resolveDiagnosticTestItem } from '../../utils/testUtils';
 
 interface SampleCollectionTrackingProps {
   onNavigate?: (tab: string) => void;
@@ -372,17 +373,22 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
   // Direct quick confirmation of bill as PAID right at the phlebotomy desk
   const handleDirectQuickConfirmPaid = (sample: DiagnosticSample, linkedPat: Patient | undefined) => {
     if (linkedPat) {
-      const matchedTestIds = sample.testNames
-        .map(name => tests.find(t => t.name.toLowerCase() === name.toLowerCase())?.id)
+      const sampleTestIds = sample.testNames
+        .map(name => resolveDiagnosticTestItem(name, tests).id)
         .filter((id): id is string => Boolean(id));
+      const finalTestIds = sampleTestIds.length > 0 ? sampleTestIds : (linkedPat.selectedTestIds || []);
+      const computedTotal = finalTestIds.reduce(
+        (sum, id) => sum + resolveDiagnosticTestItem(id, tests).price,
+        0
+      );
 
       createBooking({
         patientId: linkedPat.id,
-        testIds: matchedTestIds.length > 0 ? matchedTestIds : (linkedPat.selectedTestIds || []),
+        testIds: finalTestIds,
         packageIds: [],
         discountAmount: 0,
         discountPercent: 0,
-        paidAmount: 9999, // full pay
+        paidAmount: computedTotal,
         paymentMethod: 'UPI',
         referringDoctorId: linkedPat.referringDoctorId || undefined
       });
@@ -409,7 +415,7 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
           {sampleToast.includes('Medical Technologist Workstation') && onNavigate && (
             <button
               type="button"
-              onClick={() => onNavigate('results')}
+              onClick={() => onNavigate('result-entry')}
               className="ml-2 px-2.5 py-1 bg-white hover:bg-teal-50 text-teal-800 rounded-lg font-bold text-[11px] shadow-xs transition cursor-pointer shrink-0"
               title="Open Medical Technologist Workstation to enter results"
             >

@@ -4,6 +4,14 @@ import { StaffMember, UserRole, Gender } from '../../types';
 import { DEFAULT_STAFF_SIGNATURES } from '../../data/mockData';
 import { copyToClipboard as robustCopy } from '../../utils/clipboardUtils';
 import { printIsolatedContent } from '../../utils/printUtils';
+import {
+  compressImageFileToDataUrl,
+  cryptoRandomInt,
+  cryptoRandomToken,
+  escapeHtml,
+  sanitizeUrl,
+  validateStrongPassword
+} from '../../utils/security';
 import { 
   ShieldCheck, 
   Search, 
@@ -64,8 +72,9 @@ export const AdminStaffManagement: React.FC = () => {
   const [signatureModalMember, setSignatureModalMember] = useState<StaffMember | null>(null);
   const [signatureModalUrl, setSignatureModalUrl] = useState('');
 
-  // Password visibility map (staff id -> boolean)
-  const [visiblePasswords, setVisiblePasswords] = useState<Record<string, boolean>>({});
+  // Password & delete UI state (Strict Security Mode: passwords are hashed, never revealed)
+  const [deletingStaffMember, setDeletingStaffMember] = useState<StaffMember | null>(null);
+  const [resetError, setResetError] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [formError, setFormError] = useState('');
   const [activeFormTab, setActiveFormTab] = useState<'PERSONAL' | 'LOGIN' | 'ADDRESS' | 'EMPLOYMENT'>('PERSONAL');
@@ -147,10 +156,6 @@ export const AdminStaffManagement: React.FC = () => {
   const endIndex = Math.min(startIndex + pageSize, totalEntries);
   const paginatedStaff = filteredStaff.slice(startIndex, endIndex);
 
-  const togglePasswordVisibility = (id: string) => {
-    setVisiblePasswords(prev => ({ ...prev, [id]: !prev[id] }));
-  };
-
   const copyToClipboard = async (text: string, id: string) => {
     const success = await robustCopy(text);
     if (success) {
@@ -159,48 +164,58 @@ export const AdminStaffManagement: React.FC = () => {
     }
   };
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 3 * 1024 * 1024) {
-        alert('File size exceeds 3MB limit. Please choose a smaller image.');
-        return;
-      }
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setPhotoUrl(reader.result as string);
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      setFormError('Photo size exceeds 5MB limit. Please choose a smaller image.');
+      return;
+    }
+    try {
+      const compressed = await compressImageFileToDataUrl(file, { maxDimension: 360, quality: 0.8 });
+      setPhotoUrl(compressed);
+    } catch (err: any) {
+      setFormError(err?.message || 'Unsupported photo format.');
     }
   };
 
-  const handleSignatureUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleSignatureUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 3 * 1024 * 1024) {
-        alert('File size exceeds 3MB limit. Please choose a smaller image.');
-        return;
-      }
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setSignatureUrl(reader.result as string);
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      setFormError('Signature image exceeds 5MB limit.');
+      return;
+    }
+    try {
+      const compressed = await compressImageFileToDataUrl(file, {
+        maxDimension: 420,
+        preserveTransparency: true,
+        quality: 0.88
+      });
+      setSignatureUrl(compressed);
+    } catch (err: any) {
+      setFormError(err?.message || 'Unsupported signature image format.');
     }
   };
 
-  const handleModalSignatureUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleModalSignatureUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 3 * 1024 * 1024) {
-        alert('File size exceeds 3MB limit. Please choose a smaller image.');
-        return;
-      }
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setSignatureModalUrl(reader.result as string);
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      setToastMsg('Signature file exceeds 5MB limit. Please choose a smaller image.');
+      setTimeout(() => setToastMsg(null), 3500);
+      return;
+    }
+    try {
+      const compressed = await compressImageFileToDataUrl(file, {
+        maxDimension: 420,
+        preserveTransparency: true,
+        quality: 0.88
+      });
+      setSignatureModalUrl(compressed);
+    } catch (err: any) {
+      setToastMsg(err?.message || 'Unsupported signature image format.');
+      setTimeout(() => setToastMsg(null), 3500);
     }
   };
 
@@ -267,7 +282,7 @@ export const AdminStaffManagement: React.FC = () => {
     setEmployeeId(m.employeeId);
     setName(m.name);
     setParentsName(m.parentsName);
-    setLoginPassword(m.loginPassword);
+    setLoginPassword('');
     setEmail(m.email);
     setMobile(m.mobile);
     setPhotoUrl(m.photoUrl || '');
@@ -310,7 +325,8 @@ export const AdminStaffManagement: React.FC = () => {
   // Toggle Active / Deactive only for staff members (not admin) (User Request)
   const handleToggleStaffStatus = (member: StaffMember) => {
     if (member.role === 'SUPER_ADMIN' || member.role === 'LAB_ADMIN') {
-      alert('Administrator accounts are permanently active and protected from deactivation.');
+      setToastMsg('Administrator accounts are permanently active and protected from deactivation.');
+      setTimeout(() => setToastMsg(null), 3500);
       return;
     }
     const nextStatus = member.active === false ? true : false;
@@ -327,9 +343,12 @@ export const AdminStaffManagement: React.FC = () => {
       setFormError('Full Name is required.');
       return;
     }
-    if (!loginPassword || loginPassword.length < 6) {
-      setFormError('Login password must be at least 6 characters.');
-      return;
+    if (!editingMember || loginPassword.trim().length > 0) {
+      const check = validateStrongPassword(loginPassword);
+      if (!check.valid) {
+        setFormError(check.error || 'Password does not meet Security Mode requirements.');
+        return;
+      }
     }
     if (!email.trim() || !email.includes('@')) {
       setFormError('A valid email address is required for user login.');
@@ -412,11 +431,22 @@ export const AdminStaffManagement: React.FC = () => {
   };
 
   const handleConfirmPasswordReset = () => {
-    if (passwordResetMember && newPasswordInput.trim().length >= 6) {
-      resetStaffPassword(passwordResetMember.id, newPasswordInput.trim());
-      setPasswordResetMember(null);
-      setNewPasswordInput('');
+    setResetError('');
+    if (!passwordResetMember) return;
+    const check = validateStrongPassword(newPasswordInput.trim());
+    if (!check.valid) {
+      setResetError(check.error || 'Invalid password.');
+      return;
     }
+    const res = resetStaffPassword(passwordResetMember.id, newPasswordInput.trim());
+    if (!res.success) {
+      setResetError(res.error || 'Password reset denied.');
+      return;
+    }
+    setToastMsg(`Password encrypted & reset for ${passwordResetMember.name}.`);
+    setTimeout(() => setToastMsg(null), 3500);
+    setPasswordResetMember(null);
+    setNewPasswordInput('');
   };
 
   const getRoleBadge = (r: UserRole) => {
@@ -454,9 +484,9 @@ export const AdminStaffManagement: React.FC = () => {
         <!-- Header -->
         <div style="display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #2563eb; padding-bottom: 10px; margin-bottom: 12px;">
           <div>
-            <h1 style="margin: 0; font-size: 20px; font-weight: 800; color: #1e3a8a;">${settings.labName}</h1>
-            <p style="margin: 2px 0; font-size: 10px; color: #64748b;">${settings.tagline} • Ph: ${settings.phone} • NABL: ${settings.nablAccreditationNumber}</p>
-            <p style="margin: 1px 0; font-size: 9px; color: #94a3b8;">${settings.address}, ${settings.cityState}</p>
+            <h1 style="margin: 0; font-size: 20px; font-weight: 800; color: #1e3a8a;">${escapeHtml(settings.labName)}</h1>
+            <p style="margin: 2px 0; font-size: 10px; color: #64748b;">${escapeHtml(settings.tagline)} • Ph: ${escapeHtml(settings.phone)} • NABL: ${escapeHtml(settings.nablAccreditationNumber)}</p>
+            <p style="margin: 1px 0; font-size: 9px; color: #94a3b8;">${escapeHtml(settings.address)}, ${escapeHtml(settings.cityState)}</p>
           </div>
           <div style="text-align: right;">
             <div style="font-size: 13px; font-weight: 800; color: #1e40af; text-transform: uppercase; letter-spacing: 0.5px;">ADMIN &amp; STAFF MANAGEMENT MASTER REGISTER</div>
@@ -520,47 +550,47 @@ export const AdminStaffManagement: React.FC = () => {
             ${filteredStaff.map((m, idx) => `
               <tr style="border-bottom: 1px solid #e2e8f0; background: ${idx % 2 === 0 ? '#ffffff' : '#f8fafc'};">
                 <td style="padding: 5px 8px; font-family: monospace; vertical-align: top;">
-                  <strong style="color: #2563eb; font-size: 10px;">${m.employeeId}</strong><br/>
-                  <span style="color: #64748b; font-size: 8px;">Joined: ${m.joiningDate}</span>
+                  <strong style="color: #2563eb; font-size: 10px;">${escapeHtml(m.employeeId)}</strong><br/>
+                  <span style="color: #64748b; font-size: 8px;">Joined: ${escapeHtml(m.joiningDate)}</span>
                 </td>
                 <td style="padding: 5px 8px; vertical-align: top;">
-                  <strong style="color: #0f172a; font-size: 10px;">${m.name}</strong><br/>
-                  <span style="color: #64748b;">P: ${m.parentsName}</span>
+                  <strong style="color: #0f172a; font-size: 10px;">${escapeHtml(m.name)}</strong><br/>
+                  <span style="color: #64748b;">P: ${escapeHtml(m.parentsName)}</span>
                 </td>
                 <td style="padding: 5px 8px; vertical-align: top; color: #334155;">
-                  ${m.age} Yrs / ${m.gender}<br/>
-                  <span style="color: #059669; font-weight: 600;">Blood: ${m.bloodGroup || '—'}</span><br/>
-                  <span style="color: #64748b; font-size: 8px;">DOB: ${m.dob}</span>
+                  ${escapeHtml(m.age)} Yrs / ${escapeHtml(m.gender)}<br/>
+                  <span style="color: #059669; font-weight: 600;">Blood: ${escapeHtml(m.bloodGroup || '—')}</span><br/>
+                  <span style="color: #64748b; font-size: 8px;">DOB: ${escapeHtml(m.dob)}</span>
                 </td>
                 <td style="padding: 5px 8px; vertical-align: top;">
-                  <strong style="color: #1e40af;">${m.designation}</strong><br/>
-                  <span style="color: #475569;">${m.department}</span><br/>
-                  <span style="background: #e2e8f0; padding: 1px 4px; border-radius: 3px; font-size: 8px; font-weight: 600;">${m.role}</span>
+                  <strong style="color: #1e40af;">${escapeHtml(m.designation)}</strong><br/>
+                  <span style="color: #475569;">${escapeHtml(m.department)}</span><br/>
+                  <span style="background: #e2e8f0; padding: 1px 4px; border-radius: 3px; font-size: 8px; font-weight: 600;">${escapeHtml(m.role)}</span>
                 </td>
                 <td style="padding: 5px 8px; vertical-align: top;">
-                  <span style="color: #0f172a; font-weight: 600;">${m.email}</span><br/>
-                  <span style="font-family: monospace; color: #dc2626; font-weight: bold; background: #fee2e2; padding: 1px 4px; border-radius: 3px;">PWD: ${m.loginPassword}</span>
+                  <span style="color: #0f172a; font-weight: 600;">${escapeHtml(m.email)}</span><br/>
+                  <span style="font-family: monospace; color: #065f46; font-weight: bold; background: #d1fae5; padding: 1px 4px; border-radius: 3px;">SEC: SHA-256 Protected</span>
                 </td>
                 <td style="padding: 5px 8px; vertical-align: top; color: #334155;">
-                  <strong>+91 ${m.mobile}</strong>
-                  ${m.altMobile ? `<br/><span style="color: #64748b;">Alt: +91 ${m.altMobile}</span>` : ''}
+                  <strong>+91 ${escapeHtml(m.mobile)}</strong>
+                  ${m.altMobile ? `<br/><span style="color: #64748b;">Alt: +91 ${escapeHtml(m.altMobile)}</span>` : ''}
                 </td>
                 <td style="padding: 5px 8px; vertical-align: top; color: #475569; max-width: 140px;">
-                  ${m.address}<br/>
-                  <strong>${m.city}, ${m.state} - ${m.pincode}</strong>
+                  ${escapeHtml(m.address)}<br/>
+                  <strong>${escapeHtml(m.city)}, ${escapeHtml(m.state)} - ${escapeHtml(m.pincode)}</strong>
                 </td>
                 <td style="padding: 5px 8px; vertical-align: top; color: #334155;">
-                  ${m.qualification}
-                  ${m.medicalRegistrationNumber ? `<br/><span style="color: #2563eb; font-family: monospace; font-size: 8px;">Reg: ${m.medicalRegistrationNumber}</span>` : ''}<br/>
-                  <span style="color: #64748b; font-size: 8px;">Shift: ${m.dutySchedule}</span>
+                  ${escapeHtml(m.qualification)}
+                  ${m.medicalRegistrationNumber ? `<br/><span style="color: #2563eb; font-family: monospace; font-size: 8px;">Reg: ${escapeHtml(m.medicalRegistrationNumber)}</span>` : ''}<br/>
+                  <span style="color: #64748b; font-size: 8px;">Shift: ${escapeHtml(m.dutySchedule)}</span>
                 </td>
                 <td style="padding: 5px 8px; text-align: right; font-family: monospace; font-weight: bold; color: #059669; vertical-align: top; font-size: 10px;">
                   ₹${m.salaryMonthly.toLocaleString('en-IN')}
                 </td>
                 <td style="padding: 5px 8px; vertical-align: top; color: #475569; font-size: 8.5px;">
-                  <span>ICE: ${m.emergencyContactName} (${m.emergencyContactPhone})</span><br/>
-                  <span>Bank: ${m.bankName || '—'}</span><br/>
-                  <span style="font-family: monospace;">A/C: ${m.bankAccountNumber || '—'} (${m.bankIfsc || '—'})</span>
+                  <span>ICE: ${escapeHtml(m.emergencyContactName)} (${escapeHtml(m.emergencyContactPhone)})</span><br/>
+                  <span>Bank: ${escapeHtml(m.bankName || '—')}</span><br/>
+                  <span style="font-family: monospace;">A/C: ${escapeHtml(m.bankAccountNumber || '—')} (${escapeHtml(m.bankIfsc || '—')})</span>
                 </td>
                 <td style="padding: 5px 8px; text-align: center; vertical-align: top;">
                   <span style="background: ${m.active ? '#d1fae5' : '#fee2e2'}; color: ${m.active ? '#065f46' : '#991b1b'}; padding: 2px 6px; border-radius: 9999px; font-weight: bold; font-size: 8px;">
@@ -592,7 +622,7 @@ export const AdminStaffManagement: React.FC = () => {
             <div>All credentials and payroll details audited under ISO 15189 &amp; NABL Laboratory Standards.</div>
           </div>
           <div style="text-align: center;">
-            ${superAdminSignature ? `<img src="${superAdminSignature}" style="height: 38px; max-width: 140px; object-fit: contain; margin-bottom: 2px;" /><br/>` : ''}
+            ${sanitizeUrl(superAdminSignature) ? `<img src="${sanitizeUrl(superAdminSignature)}" style="height: 38px; max-width: 140px; object-fit: contain; margin-bottom: 2px;" /><br/>` : ''}
             <div style="font-family: monospace; font-size: 10px; font-weight: bold; color: #0f172a; margin-bottom: 2px;">MD. OBAIDULLAH</div>
             <div style="border-top: 1px solid #0f172a; width: 140px; margin: 0 auto; padding-top: 2px; font-size: 9px; color: #475569;">
               Chief Technology Officer &amp; Super Admin
@@ -617,9 +647,9 @@ export const AdminStaffManagement: React.FC = () => {
         <!-- Header -->
         <div style="display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #7c3aed; padding-bottom: 10px; margin-bottom: 12px;">
           <div>
-            <h1 style="margin: 0; font-size: 20px; font-weight: 800; color: #1e3a8a;">${settings.labName}</h1>
-            <p style="margin: 2px 0; font-size: 10px; color: #64748b;">${settings.tagline} • Ph: ${settings.phone} • NABL: ${settings.nablAccreditationNumber}</p>
-            <p style="margin: 1px 0; font-size: 9px; color: #94a3b8;">${settings.address}, ${settings.cityState}</p>
+            <h1 style="margin: 0; font-size: 20px; font-weight: 800; color: #1e3a8a;">${escapeHtml(settings.labName)}</h1>
+            <p style="margin: 2px 0; font-size: 10px; color: #64748b;">${escapeHtml(settings.tagline)} • Ph: ${escapeHtml(settings.phone)} • NABL: ${escapeHtml(settings.nablAccreditationNumber)}</p>
+            <p style="margin: 1px 0; font-size: 9px; color: #94a3b8;">${escapeHtml(settings.address)}, ${escapeHtml(settings.cityState)}</p>
           </div>
           <div style="text-align: right;">
             <div style="font-size: 14px; font-weight: 800; color: #6d28d9; text-transform: uppercase; letter-spacing: 0.5px;">ADMIN &amp; STAFF MANAGEMENT LOGIN ID &amp; PASSWORD</div>
@@ -645,9 +675,9 @@ export const AdminStaffManagement: React.FC = () => {
             </div>
           </div>
           <div style="text-align: right; background: #fff; padding: 6px 12px; border-radius: 6px; border: 1px dashed #c084fc; max-width: 480px;">
-            <div style="font-size: 9px; font-weight: bold; color: #9333ea; text-transform: uppercase;">⚠️ Strictly Confidential Personnel Document</div>
-            <div style="font-size: 8.5px; color: #6b21a8; line-height: 1.25; margin-top: 2px;">
-              This register contains employee login IDs and plaintext passwords. Maintain physical security and do not distribute without Super Admin approval.
+            <div style="font-size: 9px; font-weight: bold; color: #166534; text-transform: uppercase;">🔒 Security Mode Protected Document</div>
+            <div style="font-size: 8.5px; color: #15803d; line-height: 1.25; margin-top: 2px;">
+              All staff passwords are salted SHA-256 hashed. Plaintext passwords are never printed or exported. Reset credentials via Super Admin only.
             </div>
           </div>
         </div>
@@ -670,45 +700,45 @@ export const AdminStaffManagement: React.FC = () => {
               <tr style="border-bottom: 1px solid #e9d5ff; background: ${idx % 2 === 0 ? '#ffffff' : '#faf5ff'};">
                 <td style="padding: 6px 8px; text-align: center; vertical-align: middle;">
                   <div style="width: 36px; height: 36px; margin: 0 auto; border-radius: 6px; overflow: hidden; border: 1px solid #d8b4fe; background: #f3e8ff; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 11px; color: #7c3aed;">
-                    ${m.photoUrl ? `<img src="${m.photoUrl}" alt="${m.name}" style="width: 100%; height: 100%; object-fit: cover;" />` : m.name.slice(0, 2).toUpperCase()}
+                    ${sanitizeUrl(m.photoUrl) ? `<img src="${sanitizeUrl(m.photoUrl)}" alt="${escapeHtml(m.name)}" style="width: 100%; height: 100%; object-fit: cover;" />` : escapeHtml(m.name.slice(0, 2).toUpperCase())}
                   </div>
                 </td>
                 <td style="padding: 6px 10px; vertical-align: middle;">
                   <div style="font-family: monospace; font-weight: 800; font-size: 11px; color: #6d28d9; background: #f5f3ff; border: 1px solid #ddd6fe; padding: 2px 6px; border-radius: 4px; display: inline-block;">
-                    ${m.employeeId}
+                    ${escapeHtml(m.employeeId)}
                   </div>
-                  <div style="font-size: 8px; color: #64748b; margin-top: 2px; font-family: monospace;">Joined: ${m.joiningDate || 'N/A'}</div>
+                  <div style="font-size: 8px; color: #64748b; margin-top: 2px; font-family: monospace;">Joined: ${escapeHtml(m.joiningDate || 'N/A')}</div>
                 </td>
                 <td style="padding: 6px 10px; vertical-align: middle;">
-                  <div style="font-weight: 800; font-size: 11px; color: #0f172a;">${m.name}</div>
+                  <div style="font-weight: 800; font-size: 11px; color: #0f172a;">${escapeHtml(m.name)}</div>
                   <div style="font-size: 9px; color: #475569; margin-top: 1px;">
-                    <strong style="color: #64748b;">Parents:</strong> ${m.parentsName || 'N/A'}
+                    <strong style="color: #64748b;">Parents:</strong> ${escapeHtml(m.parentsName || 'N/A')}
                   </div>
                   <div style="font-size: 8px; color: #94a3b8; margin-top: 1px;">
-                    ${m.age ? m.age + ' Yrs • ' : ''}${m.gender || ''} • Blood: ${m.bloodGroup || 'N/A'}
+                    ${m.age ? escapeHtml(m.age) + ' Yrs • ' : ''}${escapeHtml(m.gender || '')} • Blood: ${escapeHtml(m.bloodGroup || 'N/A')}
                   </div>
                 </td>
                 <td style="padding: 6px 10px; vertical-align: middle;">
                   <div style="display: inline-block; background: #ede9fe; color: #6d28d9; font-weight: 700; font-size: 8px; padding: 2px 6px; border-radius: 4px; margin-bottom: 3px; text-transform: uppercase;">
-                    ${m.role.replace('_', ' ')}
+                    ${escapeHtml(m.role.replace('_', ' '))}
                   </div>
-                  <div style="font-weight: 700; color: #1e293b; font-size: 10px;">${m.designation}</div>
-                  <div style="font-size: 8.5px; color: #64748b;">${m.department}</div>
+                  <div style="font-weight: 700; color: #1e293b; font-size: 10px;">${escapeHtml(m.designation)}</div>
+                  <div style="font-size: 8.5px; color: #64748b;">${escapeHtml(m.department)}</div>
                 </td>
                 <td style="padding: 6px 10px; vertical-align: middle;">
                   <div style="font-family: monospace; font-size: 10px; font-weight: 700; color: #0f172a; margin-bottom: 3px;">
                     <span style="color: #6b21a8; font-weight: bold; font-size: 8.5px; text-transform: uppercase; display: inline-block; width: 68px;">Login ID:</span>
-                    <span style="background: #f1f5f9; padding: 2px 6px; border-radius: 3px; border: 1px solid #cbd5e1;">${m.email}</span>
+                    <span style="background: #f1f5f9; padding: 2px 6px; border-radius: 3px; border: 1px solid #cbd5e1;">${escapeHtml(m.email)}</span>
                   </div>
                   <div style="font-family: monospace; font-size: 10px; font-weight: 700; color: #0f172a;">
-                    <span style="color: #6b21a8; font-weight: bold; font-size: 8.5px; text-transform: uppercase; display: inline-block; width: 68px;">Password:</span>
-                    <span style="background: #fef08a; color: #854d0e; padding: 2px 6px; border-radius: 3px; border: 1px solid #facc15; letter-spacing: 0.5px;">${m.loginPassword}</span>
+                    <span style="color: #6b21a8; font-weight: bold; font-size: 8.5px; text-transform: uppercase; display: inline-block; width: 68px;">Auth Mode:</span>
+                    <span style="background: #dcfce7; color: #166534; padding: 2px 6px; border-radius: 3px; border: 1px solid #86efac;">SHA-256 Encrypted (Hidden)</span>
                   </div>
                 </td>
                 <td style="padding: 6px 10px; vertical-align: middle;">
-                  <div style="font-family: monospace; font-weight: 700; font-size: 10px; color: #0f172a;">+91 ${m.mobile}</div>
-                  ${m.altMobile ? `<div style="font-family: monospace; font-size: 8px; color: #64748b;">Alt: +91 ${m.altMobile}</div>` : ''}
-                  <div style="font-size: 8px; color: #94a3b8; margin-top: 1px;">Aadhaar/PAN: ${m.nationalId || 'N/A'}</div>
+                  <div style="font-family: monospace; font-weight: 700; font-size: 10px; color: #0f172a;">+91 ${escapeHtml(m.mobile)}</div>
+                  ${m.altMobile ? `<div style="font-family: monospace; font-size: 8px; color: #64748b;">Alt: +91 ${escapeHtml(m.altMobile)}</div>` : ''}
+                  <div style="font-size: 8px; color: #94a3b8; margin-top: 1px;">Aadhaar/PAN: ${escapeHtml(m.nationalId || 'N/A')}</div>
                 </td>
                 <td style="padding: 6px 8px; text-align: center; vertical-align: middle;">
                   <span style="background: ${m.active !== false ? '#dcfce7' : '#fee2e2'}; color: ${m.active !== false ? '#15803d' : '#b91c1c'}; border: 1px solid ${m.active !== false ? '#86efac' : '#fca5a5'}; padding: 2.5px 8px; border-radius: 9999px; font-weight: 800; font-size: 8.5px; text-transform: uppercase; display: inline-block;">
@@ -744,7 +774,7 @@ export const AdminStaffManagement: React.FC = () => {
               </div>
             </div>
             <div style="text-align: center;">
-              ${superAdminSignature ? `<img src="${superAdminSignature}" style="height: 38px; max-width: 150px; object-fit: contain; margin-bottom: 2px;" /><br/>` : ''}
+              ${sanitizeUrl(superAdminSignature) ? `<img src="${sanitizeUrl(superAdminSignature)}" style="height: 38px; max-width: 150px; object-fit: contain; margin-bottom: 2px;" /><br/>` : ''}
               <div style="font-family: monospace; font-size: 10px; font-weight: bold; color: #0f172a; margin-bottom: 2px;">MD. OBAIDULLAH</div>
               <div style="border-top: 1px solid #0f172a; width: 150px; margin: 0 auto; padding-top: 2px; font-size: 8.5px; color: #475569;">
                 Chief Technology Officer &amp; Super Admin
@@ -770,9 +800,9 @@ export const AdminStaffManagement: React.FC = () => {
         <!-- Header -->
         <div style="display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #7c3aed; padding-bottom: 12px; margin-bottom: 16px;">
           <div>
-            <h1 style="margin: 0; font-size: 18px; font-weight: 800; color: #1e3a8a;">${settings.labName}</h1>
-            <p style="margin: 2px 0; font-size: 10px; color: #64748b;">${settings.tagline} • Ph: ${settings.phone}</p>
-            <p style="margin: 1px 0; font-size: 9px; color: #94a3b8;">${settings.address}, ${settings.cityState}</p>
+            <h1 style="margin: 0; font-size: 18px; font-weight: 800; color: #1e3a8a;">${escapeHtml(settings.labName)}</h1>
+            <p style="margin: 2px 0; font-size: 10px; color: #64748b;">${escapeHtml(settings.tagline)} • Ph: ${escapeHtml(settings.phone)}</p>
+            <p style="margin: 1px 0; font-size: 9px; color: #94a3b8;">${escapeHtml(settings.address)}, ${escapeHtml(settings.cityState)}</p>
           </div>
           <div style="text-align: right;">
             <div style="font-size: 11px; font-weight: 800; color: #6d28d9; text-transform: uppercase;">STAFF ACCESS PASS &amp; LOGIN SLIP</div>
@@ -784,20 +814,20 @@ export const AdminStaffManagement: React.FC = () => {
         <!-- Employee Info -->
         <div style="display: flex; gap: 16px; margin-bottom: 16px; align-items: center; background: #faf5ff; padding: 12px; border-radius: 8px; border: 1px solid #e9d5ff;">
           <div style="width: 64px; height: 64px; border-radius: 8px; overflow: hidden; border: 1.5px solid #c084fc; background: #f3e8ff; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 18px; color: #7c3aed; flex-shrink: 0;">
-            ${member.photoUrl ? `<img src="${member.photoUrl}" alt="${member.name}" style="width: 100%; height: 100%; object-fit: cover;" />` : member.name.slice(0, 2).toUpperCase()}
+            ${sanitizeUrl(member.photoUrl) ? `<img src="${sanitizeUrl(member.photoUrl)}" alt="${escapeHtml(member.name)}" style="width: 100%; height: 100%; object-fit: cover;" />` : escapeHtml(member.name.slice(0, 2).toUpperCase())}
           </div>
           <div style="flex: 1;">
             <div style="display: flex; justify-content: space-between; align-items: baseline;">
-              <span style="font-size: 16px; font-weight: 800; color: #0f172a;">${member.name}</span>
+              <span style="font-size: 16px; font-weight: 800; color: #0f172a;">${escapeHtml(member.name)}</span>
               <span style="font-family: monospace; font-size: 12px; font-weight: 800; color: #6d28d9; background: #ede9fe; padding: 2px 8px; border-radius: 4px; border: 1px solid #ddd6fe;">
-                ${member.employeeId}
+                ${escapeHtml(member.employeeId)}
               </span>
             </div>
             <div style="font-size: 10px; color: #475569; margin-top: 2px;">
-              <strong>Parents Name:</strong> ${member.parentsName}
+              <strong>Parents Name:</strong> ${escapeHtml(member.parentsName)}
             </div>
             <div style="font-size: 10px; color: #64748b; margin-top: 2px;">
-              <strong>Designation &amp; Role:</strong> ${member.designation} (${member.role.replace('_', ' ')}) • <strong>Dept:</strong> ${member.department}
+              <strong>Designation &amp; Role:</strong> ${escapeHtml(member.designation)} (${escapeHtml(member.role.replace('_', ' '))}) • <strong>Dept:</strong> ${escapeHtml(member.department)}
             </div>
           </div>
         </div>
@@ -812,22 +842,22 @@ export const AdminStaffManagement: React.FC = () => {
               <td style="padding: 6px 0; width: 140px; color: #475569; font-weight: 600;">Login ID / Email:</td>
               <td style="padding: 6px 0;">
                 <code style="background: #ffffff; border: 1px solid #cbd5e1; padding: 3px 8px; border-radius: 4px; font-weight: 700; color: #0f172a; font-size: 12px;">
-                  ${member.email}
+                  ${escapeHtml(member.email)}
                 </code>
               </td>
             </tr>
             <tr>
               <td style="padding: 6px 0; color: #475569; font-weight: 600;">System Password:</td>
               <td style="padding: 6px 0;">
-                <code style="background: #fef08a; border: 1px solid #facc15; padding: 3px 8px; border-radius: 4px; font-weight: 800; color: #854d0e; font-size: 12px; letter-spacing: 0.5px;">
-                  ${member.loginPassword}
+                <code style="background: #dcfce7; border: 1px solid #86efac; padding: 3px 8px; border-radius: 4px; font-weight: 800; color: #166534; font-size: 11px;">
+                  SHA-256 Encrypted (Set via Super Admin Reset)
                 </code>
               </td>
             </tr>
             <tr>
               <td style="padding: 6px 0; color: #475569; font-weight: 600;">Portal Web Address:</td>
               <td style="padding: 6px 0; color: #2563eb; font-weight: 600; font-size: 10.5px;">
-                ${window.location.origin}/admin
+                ${escapeHtml(window.location.origin)}/admin
               </td>
             </tr>
             <tr>
@@ -852,14 +882,14 @@ export const AdminStaffManagement: React.FC = () => {
         <!-- Signatures -->
         <div style="display: flex; justify-content: space-between; align-items: flex-end; padding-top: 16px; border-top: 1px solid #cbd5e1; font-size: 9px;">
           <div style="text-align: center;">
-            ${member.signatureUrl ? `<img src="${member.signatureUrl}" style="height: 38px; max-width: 140px; object-fit: contain; margin-bottom: 2px;" /><br/>` : ''}
+            ${sanitizeUrl(member.signatureUrl) ? `<img src="${sanitizeUrl(member.signatureUrl)}" style="height: 38px; max-width: 140px; object-fit: contain; margin-bottom: 2px;" /><br/>` : ''}
             <div style="border-top: 1px solid #0f172a; width: 160px; margin: 0 auto; padding-top: 4px; font-weight: bold; color: #0f172a;">
               Employee Signature &amp; Date
             </div>
             <div style="font-size: 8px; color: #64748b; margin-top: 2px;">Acknowledged Received</div>
           </div>
           <div style="text-align: center;">
-            ${superAdminSignature ? `<img src="${superAdminSignature}" style="height: 38px; max-width: 150px; object-fit: contain; margin-bottom: 2px;" /><br/>` : ''}
+            ${sanitizeUrl(superAdminSignature) ? `<img src="${sanitizeUrl(superAdminSignature)}" style="height: 38px; max-width: 150px; object-fit: contain; margin-bottom: 2px;" /><br/>` : ''}
             <div style="font-family: monospace; font-size: 10px; font-weight: bold; color: #0f172a; margin-bottom: 2px;">MD. OBAIDULLAH</div>
             <div style="border-top: 1px solid #0f172a; width: 170px; margin: 0 auto; padding-top: 4px; font-weight: bold; color: #0f172a;">
               Chief Technology Officer &amp; Super Admin
@@ -933,7 +963,7 @@ export const AdminStaffManagement: React.FC = () => {
         m.mobile,
         m.altMobile || '',
         m.email,
-        m.loginPassword,
+        'SHA-256 PROTECTED',
         m.nationalId || '',
         m.address,
         m.city,
@@ -1166,7 +1196,6 @@ export const AdminStaffManagement: React.FC = () => {
                 </tr>
               ) : (
                 paginatedStaff.map((member) => {
-                const isPwVisible = visiblePasswords[member.id];
                 return (
                   <tr key={member.id} className="hover:bg-slate-50/80 transition">
                     
@@ -1215,40 +1244,33 @@ export const AdminStaffManagement: React.FC = () => {
                       </span>
                     </td>
 
-                    {/* Login Email & Password */}
+                    {/* Login Email & Encrypted Security Status */}
                     <td className="py-3 px-4">
                       <span className="font-mono text-slate-800 font-medium block">
                         {member.email}
                       </span>
                       <div className="flex items-center gap-1.5 mt-1">
-                        <span className="font-mono text-[11px] bg-slate-100 px-2 py-0.5 rounded text-slate-700 font-bold">
-                          {isPwVisible ? member.loginPassword : '••••••••••••'}
+                        <span className="inline-flex items-center gap-1 text-[10px] bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded text-emerald-700 font-bold">
+                          <Lock className="w-3 h-3" />
+                          SHA-256 Protected
                         </span>
                         <button
                           type="button"
-                          onClick={() => togglePasswordVisibility(member.id)}
-                          className="p-1 text-slate-400 hover:text-slate-600 rounded transition"
-                          title={isPwVisible ? 'Hide Password' : 'Show Password'}
-                        >
-                          {isPwVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => copyToClipboard(member.loginPassword, member.id)}
-                          className={`p-1.5 rounded transition flex items-center gap-1 ${
-                            copiedId === member.id 
-                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' 
+                          onClick={() => copyToClipboard(member.email, member.id)}
+                          className={`p-1 rounded transition flex items-center gap-1 ${
+                            copiedId === member.id
+                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
                               : 'text-slate-400 hover:text-blue-600 hover:bg-slate-100'
                           }`}
-                          title="Copy Login Password to Clipboard"
+                          title="Copy Login Email to Clipboard"
                         >
                           {copiedId === member.id ? (
                             <>
-                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                              <Check className="w-3 h-3 text-emerald-600" />
                               <span className="text-[10px] font-bold text-emerald-700 font-sans">Copied!</span>
                             </>
                           ) : (
-                            <Copy className="w-3.5 h-3.5" />
+                            <Copy className="w-3 h-3" />
                           )}
                         </button>
                       </div>
@@ -1390,12 +1412,9 @@ export const AdminStaffManagement: React.FC = () => {
                         </button>
                         {member.role !== 'SUPER_ADMIN' && (
                           <button
-                            onClick={() => {
-                              if (confirm(`Remove staff member ${member.name}?`)) {
-                                deleteStaffMember(member.id);
-                              }
-                            }}
-                            className="p-1.5 hover:bg-red-50 text-red-500 rounded-lg transition"
+                            type="button"
+                            onClick={() => setDeletingStaffMember(member)}
+                            className="p-1.5 hover:bg-red-50 text-red-500 rounded-lg transition cursor-pointer"
                             title="Delete Account"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -1763,13 +1782,16 @@ export const AdminStaffManagement: React.FC = () => {
                   </div>
 
                   <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Login Password *</label>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      {editingMember ? 'New Password (Optional)' : 'Login Password *'}
+                    </label>
                     <input
-                      type="text"
-                      required
+                      type="password"
+                      required={!editingMember}
                       value={loginPassword}
                       onChange={(e) => setLoginPassword(e.target.value)}
-                      placeholder="Set secure password (min 6 chars)"
+                      autoComplete="new-password"
+                      placeholder={editingMember ? 'Leave blank to keep existing password' : 'Min 8 chars (letters + numbers)'}
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:border-blue-600 outline-none font-mono font-bold text-blue-900"
                     />
                   </div>
@@ -2259,34 +2281,34 @@ export const AdminStaffManagement: React.FC = () => {
                           </div>
                           <div style="text-align: right;">
                             <span style="background: #eff6ff; color: #1d4ed8; font-size: 10px; font-weight: 700; padding: 4px 8px; border-radius: 4px;">CONFIDENTIAL DOSSIER</span>
-                            <div style="font-family: monospace; font-size: 12px; font-weight: bold; margin-top: 4px;">${profileModalMember.employeeId}</div>
+                            <div style="font-family: monospace; font-size: 12px; font-weight: bold; margin-top: 4px;">${escapeHtml(profileModalMember.employeeId)}</div>
                           </div>
                         </div>
                         <div style="display: flex; gap: 16px; align-items: center; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px; margin-bottom: 16px;">
                           <div style="width: 70px; height: 70px; border-radius: 10px; overflow: hidden; background: #cbd5e1; display: flex; align-items: center; justify-content: center; font-size: 24px; font-weight: bold; color: #475569;">
-                            ${profileModalMember.photoUrl ? `<img src="${profileModalMember.photoUrl}" style="width: 100%; height: 100%; object-fit: cover;" />` : profileModalMember.name.charAt(0)}
+                            ${sanitizeUrl(profileModalMember.photoUrl) ? `<img src="${sanitizeUrl(profileModalMember.photoUrl)}" style="width: 100%; height: 100%; object-fit: cover;" />` : escapeHtml(profileModalMember.name.charAt(0))}
                           </div>
                           <div>
-                            <h2 style="margin: 0; font-size: 18px; font-weight: 800; color: #0f172a;">${profileModalMember.name}</h2>
-                            <div style="font-size: 12px; color: #0284c7; font-weight: 600;">${profileModalMember.designation} (${profileModalMember.role})</div>
-                            <div style="font-size: 11px; color: #64748b;">Department: ${profileModalMember.department} | Qualification: ${profileModalMember.qualification}</div>
-                            <div style="font-size: 11px; color: #64748b;">Parents: <strong>${profileModalMember.parentsName}</strong> | Joined: ${profileModalMember.joiningDate}</div>
+                            <h2 style="margin: 0; font-size: 18px; font-weight: 800; color: #0f172a;">${escapeHtml(profileModalMember.name)}</h2>
+                            <div style="font-size: 12px; color: #0284c7; font-weight: 600;">${escapeHtml(profileModalMember.designation)} (${escapeHtml(profileModalMember.role)})</div>
+                            <div style="font-size: 11px; color: #64748b;">Department: ${escapeHtml(profileModalMember.department)} | Qualification: ${escapeHtml(profileModalMember.qualification)}</div>
+                            <div style="font-size: 11px; color: #64748b;">Parents: <strong>${escapeHtml(profileModalMember.parentsName)}</strong> | Joined: ${escapeHtml(profileModalMember.joiningDate)}</div>
                           </div>
                         </div>
                         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; font-size: 11px; margin-bottom: 16px;">
                           <div style="border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px;">
                             <strong style="color: #1e3a8a; display: block; margin-bottom: 4px;">Contact & Residential Info</strong>
-                            <div>Mobile: <strong>+91 ${profileModalMember.mobile}</strong></div>
-                            <div>Email: <strong>${profileModalMember.email}</strong></div>
-                            <div>Address: ${profileModalMember.address}, ${profileModalMember.city} - ${profileModalMember.pincode}</div>
-                            <div>Emergency: ${profileModalMember.emergencyContactName} (${profileModalMember.emergencyContactRelation}) - ${profileModalMember.emergencyContactPhone}</div>
+                            <div>Mobile: <strong>+91 ${escapeHtml(profileModalMember.mobile)}</strong></div>
+                            <div>Email: <strong>${escapeHtml(profileModalMember.email)}</strong></div>
+                            <div>Address: ${escapeHtml(profileModalMember.address)}, ${escapeHtml(profileModalMember.city)} - ${escapeHtml(profileModalMember.pincode)}</div>
+                            <div>Emergency: ${escapeHtml(profileModalMember.emergencyContactName)} (${escapeHtml(profileModalMember.emergencyContactRelation)}) - ${escapeHtml(profileModalMember.emergencyContactPhone)}</div>
                           </div>
                           <div style="border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px;">
                             <strong style="color: #1e3a8a; display: block; margin-bottom: 4px;">Employment & Payroll</strong>
-                            <div>Duty Schedule: <strong>${profileModalMember.dutySchedule}</strong></div>
+                            <div>Duty Schedule: <strong>${escapeHtml(profileModalMember.dutySchedule)}</strong></div>
                             <div>Monthly Base Salary: <strong>₹${profileModalMember.salaryMonthly.toLocaleString('en-IN')}</strong></div>
-                            <div>Bank: ${profileModalMember.bankName || 'HDFC Bank'} (${profileModalMember.bankAccountNumber || 'N/A'})</div>
-                            <div>IFSC: ${profileModalMember.bankIfsc || 'N/A'}</div>
+                            <div>Bank: ${escapeHtml(profileModalMember.bankName || 'HDFC Bank')} (${escapeHtml(profileModalMember.bankAccountNumber || 'N/A')})</div>
+                            <div>IFSC: ${escapeHtml(profileModalMember.bankIfsc || 'N/A')}</div>
                           </div>
                         </div>
                       </div>
@@ -2306,14 +2328,14 @@ export const AdminStaffManagement: React.FC = () => {
                         <div style="font-size: 13px; font-weight: 900; text-align: center;">LABCARE DIAGNOSTICS</div>
                         <div style="font-size: 10px; text-align: center;">STAFF BADGE SLIP</div>
                         <div style="border-top: 1px dashed #000; margin: 4px 0;"></div>
-                        <div style="display: flex; justify-content: space-between;"><span>EMP ID:</span><span style="font-weight: bold;">${profileModalMember.employeeId}</span></div>
-                        <div style="display: flex; justify-content: space-between;"><span>NAME:</span><span style="font-weight: bold;">${profileModalMember.name.toUpperCase()}</span></div>
-                        <div style="display: flex; justify-content: space-between;"><span>ROLE:</span><span>${profileModalMember.role}</span></div>
-                        <div style="display: flex; justify-content: space-between;"><span>DESIGNATION:</span><span>${profileModalMember.designation}</span></div>
-                        <div style="display: flex; justify-content: space-between;"><span>DEPT:</span><span>${profileModalMember.department}</span></div>
-                        <div style="display: flex; justify-content: space-between;"><span>PHONE:</span><span>+91 ${profileModalMember.mobile}</span></div>
-                        <div style="display: flex; justify-content: space-between;"><span>EMAIL:</span><span>${profileModalMember.email}</span></div>
-                        <div style="display: flex; justify-content: space-between;"><span>JOINED:</span><span>${profileModalMember.joiningDate}</span></div>
+                        <div style="display: flex; justify-content: space-between;"><span>EMP ID:</span><span style="font-weight: bold;">${escapeHtml(profileModalMember.employeeId)}</span></div>
+                        <div style="display: flex; justify-content: space-between;"><span>NAME:</span><span style="font-weight: bold;">${escapeHtml(profileModalMember.name.toUpperCase())}</span></div>
+                        <div style="display: flex; justify-content: space-between;"><span>ROLE:</span><span>${escapeHtml(profileModalMember.role)}</span></div>
+                        <div style="display: flex; justify-content: space-between;"><span>DESIGNATION:</span><span>${escapeHtml(profileModalMember.designation)}</span></div>
+                        <div style="display: flex; justify-content: space-between;"><span>DEPT:</span><span>${escapeHtml(profileModalMember.department)}</span></div>
+                        <div style="display: flex; justify-content: space-between;"><span>PHONE:</span><span>+91 ${escapeHtml(profileModalMember.mobile)}</span></div>
+                        <div style="display: flex; justify-content: space-between;"><span>EMAIL:</span><span>${escapeHtml(profileModalMember.email)}</span></div>
+                        <div style="display: flex; justify-content: space-between;"><span>JOINED:</span><span>${escapeHtml(profileModalMember.joiningDate)}</span></div>
                         <div style="border-top: 1px dashed #000; margin: 4px 0;"></div>
                         <div style="text-align: center; font-size: 10px;">* Authorized System Personnel *</div>
                       </div>
@@ -2330,24 +2352,30 @@ export const AdminStaffManagement: React.FC = () => {
             {/* Login Credentials Alert Card */}
             <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-4 mb-4 text-xs">
               <h4 className="font-bold text-blue-900 mb-2 flex items-center gap-1.5">
-                <Lock className="w-4 h-4 text-blue-600" /> System Authentication & Login Details
+                <Lock className="w-4 h-4 text-blue-600" /> System Authentication &amp; Security
               </h4>
-              <div className="grid grid-cols-2 gap-3 font-mono">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono">
                 <div>
                   <span className="text-slate-500 text-[10px] uppercase block font-sans">Login Email:</span>
                   <span className="font-bold text-slate-900">{profileModalMember.email}</span>
                 </div>
                 <div>
-                  <span className="text-slate-500 text-[10px] uppercase block font-sans">Login Password:</span>
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-blue-900 bg-white px-2 py-0.5 rounded border border-blue-200">
-                      {profileModalMember.loginPassword}
+                  <span className="text-slate-500 text-[10px] uppercase block font-sans">Password Protection:</span>
+                  <div className="flex items-center gap-2 font-sans">
+                    <span className="inline-flex items-center gap-1 font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      SHA-256 Encrypted
                     </span>
                     <button
-                      onClick={() => copyToClipboard(profileModalMember.loginPassword, 'modal-pw')}
-                      className="text-blue-600 hover:underline text-[11px] font-sans"
+                      type="button"
+                      onClick={() => {
+                        setResetError('');
+                        setNewPasswordInput('');
+                        setPasswordResetMember(profileModalMember);
+                      }}
+                      className="text-purple-600 hover:underline font-semibold text-[11px] cursor-pointer"
                     >
-                      {copiedId === 'modal-pw' ? 'Copied!' : 'Copy'}
+                      Reset Password
                     </button>
                   </div>
                 </div>
@@ -2499,39 +2527,56 @@ export const AdminStaffManagement: React.FC = () => {
             </p>
 
             <div className="space-y-3 text-xs mb-4">
+              {resetError && (
+                <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 rounded-xl flex items-center gap-1.5">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{resetError}</span>
+                </div>
+              )}
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">New Password *</label>
                 <input
                   type="text"
                   required
                   value={newPasswordInput}
-                  onChange={(e) => setNewPasswordInput(e.target.value)}
-                  placeholder="Enter new password (min 6 characters)"
+                  onChange={(e) => {
+                    setNewPasswordInput(e.target.value);
+                    setResetError('');
+                  }}
+                  placeholder="Min 8 chars (letters + numbers)"
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:border-purple-600 outline-none font-mono font-bold"
                 />
               </div>
               <button
                 type="button"
-                onClick={() => setNewPasswordInput(`Secure@${Math.floor(1000 + Math.random() * 9000)}!`)}
-                className="text-[11px] text-purple-600 font-semibold hover:underline"
+                onClick={() => {
+                  const pin = `${1000 + cryptoRandomInt(9000)}`;
+                  const tag = cryptoRandomToken(2).toUpperCase();
+                  setNewPasswordInput(`Lab@${tag}${pin}!`);
+                  setResetError('');
+                }}
+                className="text-[11px] text-purple-600 font-semibold hover:underline cursor-pointer"
               >
-                Generate Random Secure Password
+                Generate Cryptographic Secure Password
               </button>
             </div>
 
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setPasswordResetMember(null)}
-                className="px-3 py-1.5 border border-slate-300 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                onClick={() => {
+                  setResetError('');
+                  setPasswordResetMember(null);
+                }}
+                className="px-3 py-1.5 border border-slate-300 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="button"
-                disabled={newPasswordInput.trim().length < 6}
+                disabled={newPasswordInput.trim().length < 8}
                 onClick={handleConfirmPasswordReset}
-                className="px-4 py-1.5 bg-purple-600 hover:bg-purple-700 disabled:bg-slate-200 text-white rounded-xl text-xs font-semibold shadow-xs"
+                className="px-4 py-1.5 bg-purple-600 hover:bg-purple-700 disabled:bg-slate-200 text-white rounded-xl text-xs font-semibold shadow-xs cursor-pointer"
               >
                 Update Password
               </button>
@@ -2657,6 +2702,43 @@ export const AdminStaffManagement: React.FC = () => {
                   Save &amp; Apply Signature
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Staff Confirmation Modal */}
+      {deletingStaffMember && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-6 text-center border border-slate-100">
+            <div className="w-12 h-12 bg-red-100 text-red-600 rounded-full flex items-center justify-center mx-auto mb-3">
+              <Trash2 className="w-6 h-6" />
+            </div>
+            <h4 className="font-bold text-slate-900 text-base mb-1">Remove Staff Account?</h4>
+            <p className="text-xs text-slate-500 mb-4">
+              Permanently revoke access and delete <strong className="text-slate-800">{deletingStaffMember.name}</strong> ({deletingStaffMember.employeeId})?
+            </p>
+            <div className="flex items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => setDeletingStaffMember(null)}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const removed = deletingStaffMember;
+                  deleteStaffMember(removed.id);
+                  setDeletingStaffMember(null);
+                  setToastMsg(`Removed staff account for ${removed.name}.`);
+                  setTimeout(() => setToastMsg(null), 3500);
+                }}
+                className="px-5 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
+              >
+                Revoke &amp; Delete
+              </button>
             </div>
           </div>
         </div>

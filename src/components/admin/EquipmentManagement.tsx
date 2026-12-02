@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useLab } from '../../context/LabContext';
 import { Equipment } from '../../types';
+import { copyToClipboard } from '../../utils/clipboardUtils';
 import { 
   Cpu, 
   Search, 
@@ -74,26 +75,9 @@ export const EquipmentManagement: React.FC = () => {
   const [editNextCalibrationDate, setEditNextCalibrationDate] = useState('');
 
   // 1-Click Copy helper
-  const handleCopy = (text: string, key: string, label: string) => {
+  const handleCopy = async (text: string, key: string, label: string) => {
     if (!text) return;
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text);
-    } else {
-      try {
-        const textArea = document.createElement('textarea');
-        textArea.value = text;
-        textArea.style.position = 'fixed';
-        textArea.style.left = '-9999px';
-        textArea.style.top = '-9999px';
-        document.body.appendChild(textArea);
-        textArea.focus();
-        textArea.select();
-        document.execCommand('copy');
-        document.body.removeChild(textArea);
-      } catch (err) {
-        console.error('Fallback copy failed:', err);
-      }
-    }
+    await copyToClipboard(text);
 
     setCopiedKey(key);
     setToastMsg(`Copied ${label}: ${text}`);

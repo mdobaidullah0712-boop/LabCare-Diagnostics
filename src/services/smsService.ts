@@ -1,16 +1,16 @@
 import { DispatchedSms, SmsGatewaySettings } from '../types';
+import { cryptoRandomInt } from '../utils/security';
 
 /**
- * Generate a genuine random 6-digit OTP code using crypto
+ * Generate a genuine cryptographic random 6-digit OTP code using rejection sampling
  */
 export function generateCryptographicOtp(length = 6): string {
-  if (typeof window !== 'undefined' && window.crypto && window.crypto.getRandomValues) {
-    const array = new Uint32Array(1);
-    window.crypto.getRandomValues(array);
-    const val = 100000 + (array[0] % 900000);
-    return val.toString();
+  const digits = Math.max(4, Math.min(8, length));
+  let code = String(1 + cryptoRandomInt(9));
+  for (let i = 1; i < digits; i++) {
+    code += String(cryptoRandomInt(10));
   }
-  return Math.floor(100000 + Math.random() * 900000).toString();
+  return code;
 }
 
 export interface SendSmsParams {

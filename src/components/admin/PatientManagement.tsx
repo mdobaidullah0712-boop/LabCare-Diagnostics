@@ -43,12 +43,19 @@ import {
 import { resolveDiagnosticTestItem } from '../../utils/testUtils';
 import { ManualTestAdder } from '../common/ManualTestAdder';
 import { canAccessTab } from '../../utils/rbac';
+import { copyToClipboard as robustCopy } from '../../utils/clipboardUtils';
+import { safeJsonParse } from '../../utils/security';
 
 interface PatientManagementProps {
   onNavigate?: (tab: string) => void;
+  embedded?: boolean;
+  onSwitchToAppointments?: () => void;
 }
 
-export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate }) => {
+export const PatientManagement: React.FC<PatientManagementProps> = ({
+  onNavigate,
+  embedded = false
+}) => {
   const {
     patients,
     addPatient,
@@ -79,17 +86,20 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
   const [editingPatient, setEditingPatient] = useState<Patient | null>(null);
   const [formError, setFormError] = useState('');
   const [forwardSampleToast, setForwardSampleToast] = useState<string | null>(null);
+  const [deletingPatient, setDeletingPatient] = useState<{ patient: Patient; permanent?: boolean } | null>(null);
 
   // 1-Click Clipboard Copy State & Toast
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [copyToastMsg, setCopyToastMsg] = useState<string | null>(null);
 
-  const handleCopyText = (text: string, label: string, key: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedKey(key);
-    setCopyToastMsg(`Copied ${label}: ${text}`);
-    setTimeout(() => setCopiedKey(null), 2000);
-    setTimeout(() => setCopyToastMsg(null), 3500);
+  const handleCopyText = async (text: string, label: string, key: string) => {
+    const ok = await robustCopy(text);
+    if (ok) {
+      setCopiedKey(key);
+      setCopyToastMsg(`Copied ${label}: ${text}`);
+      setTimeout(() => setCopiedKey(null), 2000);
+      setTimeout(() => setCopyToastMsg(null), 3500);
+    }
   };
 
   // Archive Patient Registration State
@@ -207,12 +217,67 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
     return patientAptMap.get(patient.id) || patient.appointmentId || null;
   };
 
+  // Pre-indexed Sample Lookup Map for O(1) rendering performance
+  const samplesByPatientKey = useMemo(() => {
+    const byId = new Map<string, typeof samples>();
+    const byRef = new Map<string, typeof samples>();
+    samples.forEach(s => {
+      if (s.patientId) {
+        const list = byId.get(s.patientId) || [];
+        list.push(s);
+        byId.set(s.patientId, list);
+      }
+      if (s.patientRef) {
+        const key = s.patientRef.toLowerCase();
+        const list = byRef.get(key) || [];
+        list.push(s);
+        byRef.set(key, list);
+      }
+    });
+    return { byId, byRef };
+  }, [samples]);
+
+  // Pre-indexed Bookings Lookup Map for O(1) payment status rendering performance
+  const bookingsByPatientKey = useMemo(() => {
+    const byId = new Map<string, TestBooking[]>();
+    const byRef = new Map<string, TestBooking[]>();
+    const byName = new Map<string, TestBooking[]>();
+    bookings.forEach(b => {
+      if (b.patientId) {
+        const list = byId.get(b.patientId) || [];
+        list.push(b);
+        byId.set(b.patientId, list);
+      }
+      if (b.patientRef) {
+        const rk = b.patientRef.toUpperCase();
+        const list = byRef.get(rk) || [];
+        list.push(b);
+        byRef.set(rk, list);
+      }
+      if (b.patientName) {
+        const nk = b.patientName.toLowerCase().trim();
+        const list = byName.get(nk) || [];
+        list.push(b);
+        byName.set(nk, list);
+      }
+    });
+    return { byId, byRef, byName };
+  }, [bookings]);
+
   // Check if a patient already has an active sample forwarded to Phlebotomy / Lab
   const getPatientSampleStatus = (patient: Patient) => {
-    const patientSamples = samples.filter(s => 
-      (s.patientId && s.patientId === patient.id) || 
-      (s.patientRef && s.patientRef.toLowerCase() === patient.refNumber.toLowerCase())
-    );
+    const byIdList = samplesByPatientKey.byId.get(patient.id) || [];
+    const byRefList = patient.refNumber
+      ? samplesByPatientKey.byRef.get(patient.refNumber.toLowerCase()) || []
+      : [];
+    const seen = new Set<string>();
+    const patientSamples: typeof samples = [];
+    for (const s of [...byIdList, ...byRefList]) {
+      if (!seen.has(s.id)) {
+        seen.add(s.id);
+        patientSamples.push(s);
+      }
+    }
 
     if (patientSamples.length === 0) {
       return { hasSample: false, isRejected: false, activeSample: null, statusText: '' };
@@ -424,7 +489,8 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
       const forwardedDataStr = sessionStorage.getItem('ldms_forward_appointment_to_registration');
       if (forwardedDataStr) {
         sessionStorage.removeItem('ldms_forward_appointment_to_registration');
-        const data = JSON.parse(forwardedDataStr);
+        const data = safeJsonParse<Record<string, any> | null>(forwardedDataStr, null);
+        if (!data) return;
         setEditingPatient(null);
         setName(data.patientName || '');
         setParentOrSpouseName(data.parentOrSpouseName || '');
@@ -588,12 +654,20 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
       return 'UNPAID';
     }
 
-    // 3. Fallback: Check bookings for this patient
-    const patientBookings = bookings.filter(b => 
-      b.patientId === patient.id || 
-      (patient.refNumber && b.patientRef?.toUpperCase() === patient.refNumber.toUpperCase()) ||
-      (b.patientName && patient.name && b.patientName.toLowerCase().trim() === patient.name.toLowerCase().trim())
-    );
+    // 3. Fallback: Check pre-indexed bookings for this patient
+    const matchedBookingsMap = new Map<string, TestBooking>();
+    for (const b of bookingsByPatientKey.byId.get(patient.id) || []) matchedBookingsMap.set(b.id, b);
+    if (patient.refNumber) {
+      for (const b of bookingsByPatientKey.byRef.get(patient.refNumber.toUpperCase()) || []) {
+        matchedBookingsMap.set(b.id, b);
+      }
+    }
+    if (patient.name) {
+      for (const b of bookingsByPatientKey.byName.get(patient.name.toLowerCase().trim()) || []) {
+        matchedBookingsMap.set(b.id, b);
+      }
+    }
+    const patientBookings = Array.from(matchedBookingsMap.values());
 
     if (patientBookings.length > 0) {
       const totalPaid = patientBookings.reduce((sum, b) => sum + (b.paidAmount || 0), 0);
@@ -833,7 +907,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
   };
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 space-y-6">
+    <div className={embedded ? 'space-y-6' : 'p-4 sm:p-6 lg:p-8 space-y-6'}>
       
       {/* Toast Notification */}
       {forwardSampleToast && (
@@ -1196,12 +1270,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
                         </button>
                         <button
                           type="button"
-                          onClick={() => {
-                            if (confirm(`Are you sure you want to delete patient "${patient.name}" (${patient.refNumber})?`)) {
-                              deletePatient(patient.id);
-                              setForwardSampleToast(`Patient ${patient.name} (${patient.refNumber}) was deleted successfully.`);
-                            }
-                          }}
+                          onClick={() => setDeletingPatient({ patient, permanent: false })}
                           className="p-1.5 hover:bg-red-50 text-red-600 rounded-lg transition border border-red-200/70 bg-red-50/50 cursor-pointer"
                           title="Delete Patient Record"
                         >
@@ -1626,13 +1695,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
                           </button>
                           <button
                             type="button"
-                            onClick={() => {
-                              if (confirm(`Are you sure you want to permanently delete patient ${patient.name} (${patient.refNumber})?`)) {
-                                deletePatient(patient.id);
-                                setForwardSampleToast(`Patient ${patient.name} (${patient.refNumber}) permanently deleted from archives.`);
-                                setTimeout(() => setForwardSampleToast(null), 4000);
-                              }
-                            }}
+                            onClick={() => setDeletingPatient({ patient, permanent: true })}
                             className="p-1.5 hover:bg-red-50 text-slate-400 hover:text-red-600 rounded-lg transition cursor-pointer"
                             title="Permanently Delete Archived Patient"
                           >
@@ -2919,6 +2982,49 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({ onNavigate
                 </div>
               </form>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {deletingPatient && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-6 text-center border border-slate-100">
+            <div className="w-12 h-12 bg-red-100 text-red-600 rounded-full flex items-center justify-center mx-auto mb-3">
+              <Trash2 className="w-6 h-6" />
+            </div>
+            <h4 className="font-bold text-slate-900 text-base mb-1">
+              {deletingPatient.permanent ? 'Permanently Delete Archived Patient?' : 'Delete Patient Record?'}
+            </h4>
+            <p className="text-xs text-slate-500 mb-4">
+              Are you sure you want to permanently remove <strong className="text-slate-800">{deletingPatient.patient.name}</strong> (<span className="font-mono">{deletingPatient.patient.refNumber}</span>)?
+            </p>
+            <div className="flex items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => setDeletingPatient(null)}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = deletingPatient.patient;
+                  deletePatient(target.id);
+                  setForwardSampleToast(
+                    deletingPatient.permanent
+                      ? `Patient ${target.name} (${target.refNumber}) permanently deleted from archives.`
+                      : `Patient ${target.name} (${target.refNumber}) was deleted successfully.`
+                  );
+                  setTimeout(() => setForwardSampleToast(null), 4000);
+                  setDeletingPatient(null);
+                }}
+                className="px-5 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
+              >
+                Delete Permanently
+              </button>
+            </div>
           </div>
         </div>
       )}

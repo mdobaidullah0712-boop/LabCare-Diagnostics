@@ -1,5 +1,6 @@
 import { Patient, TestBooking, LabSettings, DiagnosticReport, DiagnosticTest, TestPackage, Appointment, DiagnosticSample } from '../types';
 import { resolveDiagnosticTestItem } from './testUtils';
+import { escapeHtml } from './security';
 
 const EXCLUDED_PRINT_INVOICES = new Set([
   'INV-2026-09046',
@@ -154,20 +155,20 @@ export function generatePatientA4Html(
             LC
           </div>
           <div>
-            <h1 style="margin: 0; font-size: 22px; font-weight: 900; color: #ffffff; letter-spacing: -0.5px;">${settings.labName}</h1>
-            <p style="margin: 2px 0 0 0; font-size: 11px; color: #5eead4; font-weight: 600;">${settings.tagline}</p>
-            <p style="margin: 2px 0 0 0; font-size: 10px; color: #e0e7ff;">${settings.address}, ${settings.cityState}</p>
-            <p style="margin: 2px 0 0 0; font-size: 10px; color: #c7d2fe; font-family: monospace;">Ph: ${settings.phone} | Web: ${settings.website} | GSTIN: ${settings.gstin}</p>
+            <h1 style="margin: 0; font-size: 22px; font-weight: 900; color: #ffffff; letter-spacing: -0.5px;">${escapeHtml(settings.labName)}</h1>
+            <p style="margin: 2px 0 0 0; font-size: 11px; color: #5eead4; font-weight: 600;">${escapeHtml(settings.tagline)}</p>
+            <p style="margin: 2px 0 0 0; font-size: 10px; color: #e0e7ff;">${escapeHtml(settings.address)}, ${escapeHtml(settings.cityState)}</p>
+            <p style="margin: 2px 0 0 0; font-size: 10px; color: #c7d2fe; font-family: monospace;">Ph: ${escapeHtml(settings.phone)} | Web: ${escapeHtml(settings.website)} | GSTIN: ${escapeHtml(settings.gstin)}</p>
           </div>
         </div>
         <div style="text-align: right;">
           <div style="background: rgba(45, 212, 191, 0.2); border: 1px solid #2dd4bf; color: #ccfbf1; font-size: 10px; font-weight: 700; padding: 3px 8px; border-radius: 6px; display: inline-block; text-transform: uppercase;">
             NABL ISO 15189:2022 Certified
           </div>
-          <p style="margin: 3px 0 0 0; font-size: 10px; color: #e0e7ff; font-family: monospace;">NABL Accr: ${settings.nablAccreditationNumber}</p>
+          <p style="margin: 3px 0 0 0; font-size: 10px; color: #e0e7ff; font-family: monospace;">NABL Accr: ${escapeHtml(settings.nablAccreditationNumber)}</p>
           <div style="margin-top: 5px; background: #ffffff; padding: 4px 10px; border-radius: 6px; display: inline-block; text-align: center;">
-            <div style="font-family: monospace; font-size: 15px; font-weight: 900; color: #1e3a8a; letter-spacing: 2px;">*${patient.refNumber}*</div>
-            <span style="font-size: 9px; font-weight: 700; color: #334155; display: block;">${patient.refNumber}</span>
+            <div style="font-family: monospace; font-size: 15px; font-weight: 900; color: #1e3a8a; letter-spacing: 2px;">*${escapeHtml(patient.refNumber)}*</div>
+            <span style="font-size: 9px; font-weight: 700; color: #334155; display: block;">${escapeHtml(patient.refNumber)}</span>
           </div>
         </div>
       </div>
@@ -176,12 +177,12 @@ export function generatePatientA4Html(
       <div style="display: flex; justify-content: space-between; align-items: center; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; padding: 12px 16px; margin-bottom: 16px;">
         <div>
           <span style="font-size: 10px; font-weight: 800; color: #1d4ed8; text-transform: uppercase; letter-spacing: 0.5px;">Patient Registration Card & Comprehensive Clinical EHR Dossier</span>
-          <h2 style="margin: 2px 0 0 0; font-size: 20px; font-weight: 900; color: #0f172a;">${patient.name}</h2>
-          ${patient.parentOrSpouseName ? `<span style="font-size: 12px; color: #475569; font-weight: 600;">Parents / Spouse: <strong style="color: #1e40af;">${patient.parentOrSpouseName}</strong></span>` : ''}
+          <h2 style="margin: 2px 0 0 0; font-size: 20px; font-weight: 900; color: #0f172a;">${escapeHtml(patient.name)}</h2>
+          ${patient.parentOrSpouseName ? `<span style="font-size: 12px; color: #475569; font-weight: 600;">Parents / Spouse: <strong style="color: #1e40af;">${escapeHtml(patient.parentOrSpouseName)}</strong></span>` : ''}
         </div>
         <div style="text-align: right;">
-          <span style="font-size: 11px; color: #1e40af; font-weight: 700;">UHID: <strong style="font-family: monospace;">${patient.id}</strong></span><br />
-          <span style="font-size: 11px; color: #64748b; font-family: monospace;">Reg Date: ${new Date(patient.registrationDate).toLocaleDateString()}</span>
+          <span style="font-size: 11px; color: #1e40af; font-weight: 700;">UHID: <strong style="font-family: monospace;">${escapeHtml(patient.id)}</strong></span><br />
+          <span style="font-size: 11px; color: #64748b; font-family: monospace;">Reg Date: ${escapeHtml(new Date(patient.registrationDate).toLocaleDateString())}</span>
         </div>
       </div>
 
@@ -189,49 +190,49 @@ export function generatePatientA4Html(
       <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 14px; margin-bottom: 16px;">
         <div>
           <span style="font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 600; display: block;">Age / Gender</span>
-          <strong style="font-size: 13px; color: #0f172a;">${patient.age} Yrs / ${patient.gender}</strong>
+          <strong style="font-size: 13px; color: #0f172a;">${escapeHtml(patient.age)} Yrs / ${escapeHtml(patient.gender)}</strong>
         </div>
         <div>
           <span style="font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 600; display: block;">Date of Birth</span>
-          <strong style="font-size: 13px; color: #0f172a;">${patient.dob ? new Date(patient.dob).toLocaleDateString() : 'Not recorded'}</strong>
+          <strong style="font-size: 13px; color: #0f172a;">${patient.dob ? escapeHtml(new Date(patient.dob).toLocaleDateString()) : 'Not recorded'}</strong>
         </div>
         <div>
           <span style="font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 600; display: block;">Parents / Spouse</span>
-          <strong style="font-size: 13px; color: #0f172a;">${patient.parentOrSpouseName || 'Not specified'}</strong>
+          <strong style="font-size: 13px; color: #0f172a;">${escapeHtml(patient.parentOrSpouseName || 'Not specified')}</strong>
         </div>
         <div>
           <span style="font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 600; display: block;">Blood Group</span>
-          <strong style="font-size: 13px; color: #0f172a;">${patient.bloodGroup || 'Not specified'}</strong>
+          <strong style="font-size: 13px; color: #0f172a;">${escapeHtml(patient.bloodGroup || 'Not specified')}</strong>
         </div>
 
         <div>
           <span style="font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 600; display: block;">Contact Mobile</span>
-          <strong style="font-size: 13px; color: #0f172a; font-family: monospace;">+91 ${patient.mobile}</strong>
+          <strong style="font-size: 13px; color: #0f172a; font-family: monospace;">+91 ${escapeHtml(patient.mobile)}</strong>
         </div>
         <div>
           <span style="font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 600; display: block;">Alt Mobile</span>
-          <span style="font-size: 12px; color: #334155; font-family: monospace;">${patient.altMobile ? '+91 ' + patient.altMobile : 'None'}</span>
+          <span style="font-size: 12px; color: #334155; font-family: monospace;">${patient.altMobile ? '+91 ' + escapeHtml(patient.altMobile) : 'None'}</span>
         </div>
         <div>
           <span style="font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 600; display: block;">Email Address</span>
-          <span style="font-size: 12px; color: #334155;">${patient.email || 'None'}</span>
+          <span style="font-size: 12px; color: #334155;">${escapeHtml(patient.email || 'None')}</span>
         </div>
         <div>
           <span style="font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 600; display: block;">Referring Doctor</span>
-          <strong style="font-size: 12px; color: #1e40af;">${patient.referringDoctorName || 'Self / General OPD'}</strong>
+          <strong style="font-size: 12px; color: #1e40af;">${escapeHtml(patient.referringDoctorName || 'Self / General OPD')}</strong>
         </div>
 
         <div style="grid-column: span 2;">
           <span style="font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 600; display: block;">Full Residential Address</span>
-          <span style="font-size: 12px; color: #334155;">${patient.address || 'Address not specified'}</span>
+          <span style="font-size: 12px; color: #334155;">${escapeHtml(patient.address || 'Address not specified')}</span>
         </div>
         <div>
           <span style="font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 600; display: block;">City, District & State</span>
-          <span style="font-size: 12px; color: #334155;">${patient.city || 'N/A'}${patient.district ? ', ' + patient.district : ''}${patient.state ? ', ' + patient.state : ''}</span>
+          <span style="font-size: 12px; color: #334155;">${escapeHtml(patient.city || 'N/A')}${patient.district ? ', ' + escapeHtml(patient.district) : ''}${patient.state ? ', ' + escapeHtml(patient.state) : ''}</span>
         </div>
         <div>
           <span style="font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 600; display: block;">PIN Code & Due Balance</span>
-          <span style="font-size: 12px; color: #334155; font-family: monospace;">PIN: ${patient.pincode || 'N/A'}</span><br />
+          <span style="font-size: 12px; color: #334155; font-family: monospace;">PIN: ${escapeHtml(patient.pincode || 'N/A')}</span><br />
           <strong style="font-size: 13px; color: ${patient.outstandingBalance > 0 ? '#dc2626' : '#16a34a'}; font-family: monospace;">Due: ₹${patient.outstandingBalance.toFixed(2)}</strong>
         </div>
       </div>
@@ -240,7 +241,7 @@ export function generatePatientA4Html(
       ${patient.specialInstructions ? `
         <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-left: 4px solid #16a34a; padding: 10px 14px; border-radius: 8px; margin-bottom: 16px;">
           <strong style="font-size: 11px; color: #15803d; text-transform: uppercase; display: block; margin-bottom: 2px;">Specific Tests / Special Instructions</strong>
-          <p style="margin: 0; font-size: 12px; color: #166534; font-weight: 500;">${patient.specialInstructions}</p>
+          <p style="margin: 0; font-size: 12px; color: #166534; font-weight: 500;">${escapeHtml(patient.specialInstructions)}</p>
         </div>
       ` : ''}
 
@@ -248,7 +249,7 @@ export function generatePatientA4Html(
       ${patient.medicalHistory ? `
         <div style="background: #eff6ff; border: 1px solid #bfdbfe; border-left: 4px solid #2563eb; padding: 10px 14px; border-radius: 8px; margin-bottom: 16px;">
           <strong style="font-size: 11px; color: #1e40af; text-transform: uppercase; display: block; margin-bottom: 2px;">Clinical & Medical History</strong>
-          <p style="margin: 0; font-size: 12px; color: #1e3a8a;">${patient.medicalHistory}</p>
+          <p style="margin: 0; font-size: 12px; color: #1e3a8a;">${escapeHtml(patient.medicalHistory)}</p>
         </div>
       ` : ''}
 
@@ -297,10 +298,10 @@ export function generatePatientA4Html(
               ${catalogItems.map((item, idx) => `
                 <tr style="border-bottom: 1px solid #e2e8f0; background: ${idx % 2 === 0 ? '#ffffff' : '#f8fafc'};">
                   <td style="padding: 6px 8px; color: #64748b;">${idx + 1}</td>
-                  <td style="padding: 6px 8px; font-family: monospace; font-weight: 700; color: #2563eb;">${item.code}</td>
-                  <td style="padding: 6px 8px; font-weight: 700; color: #0f172a;">${item.name}</td>
-                  <td style="padding: 6px 8px; color: #475569;">${item.category}</td>
-                  <td style="padding: 6px 8px; color: #475569;">${item.sampleType}</td>
+                  <td style="padding: 6px 8px; font-family: monospace; font-weight: 700; color: #2563eb;">${escapeHtml(item.code)}</td>
+                  <td style="padding: 6px 8px; font-weight: 700; color: #0f172a;">${escapeHtml(item.name)}</td>
+                  <td style="padding: 6px 8px; color: #475569;">${escapeHtml(item.category)}</td>
+                  <td style="padding: 6px 8px; color: #475569;">${escapeHtml(item.sampleType)}</td>
                   <td style="padding: 6px 8px; text-align: right; font-family: monospace; font-weight: 700; color: #0f172a;">₹${item.price.toFixed(2)}</td>
                 </tr>
               `).join('')}
@@ -337,8 +338,8 @@ export function generatePatientA4Html(
         <div style="height: 4px; width: 100%; background: linear-gradient(90deg, #1d4ed8 0%, #0d9488 50%, #4338ca 100%); border-radius: 4px; margin-bottom: 10px;"></div>
         <div style="background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 50%, #0f172a 100%); color: #e2e8f0; padding: 14px 18px; border-radius: 10px; display: flex; justify-content: space-between; align-items: center; font-size: 10px;">
           <div>
-            <span style="color: #2dd4bf; font-weight: 700; font-size: 11px;">Patient Online Diagnostic Portal:</span> <strong style="color: #ffffff;">${settings.website || 'http://10.251.9.231:5173/reports'}</strong><br />
-            <span style="color: #94a3b8;">Login via Reference No: <strong style="color: #ffffff;">${patient.refNumber}</strong> or Mobile: <strong style="color: #ffffff;">+91 ${patient.mobile}</strong></span>
+            <span style="color: #2dd4bf; font-weight: 700; font-size: 11px;">Patient Online Diagnostic Portal:</span> <strong style="color: #ffffff;">${escapeHtml(settings.website || 'http://10.251.9.231:5173/reports')}</strong><br />
+            <span style="color: #94a3b8;">Login via Reference No: <strong style="color: #ffffff;">${escapeHtml(patient.refNumber)}</strong> or Mobile: <strong style="color: #ffffff;">+91 ${escapeHtml(patient.mobile)}</strong></span>
           </div>
           <div style="text-align: right;">
             <span style="color: #94a3b8;">Printed: ${new Date().toLocaleString()}</span><br />
@@ -371,11 +372,11 @@ export function generatePatientThermal88mmHtml(
   return `
     <div style="width: 76mm; margin: 0 auto; padding: 4px; font-family: 'Courier New', Courier, monospace; font-size: 11px; line-height: 1.3; color: #000;">
       <div class="thermal-title" style="font-size: 14px; font-weight: 900; text-align: center; text-transform: uppercase;">
-        ${settings.labName}
+        ${escapeHtml(settings.labName)}
       </div>
       <div class="thermal-subtitle" style="font-size: 10px; text-align: center; margin-bottom: 4px;">
-        ${settings.tagline}<br />
-        Ph: ${settings.phone} | NABL: ${settings.nablAccreditationNumber}
+        ${escapeHtml(settings.tagline)}<br />
+        Ph: ${escapeHtml(settings.phone)} | NABL: ${escapeHtml(settings.nablAccreditationNumber)}
       </div>
 
       <div class="thermal-divider" style="border-top: 1px dashed #000; margin: 4px 0;"></div>
@@ -390,63 +391,63 @@ export function generatePatientThermal88mmHtml(
       </div>
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>REF NO:</span>
-        <span style="font-weight: bold; font-size: 13px;">${patient.refNumber}</span>
+        <span style="font-weight: bold; font-size: 13px;">${escapeHtml(patient.refNumber)}</span>
       </div>
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>UHID:</span>
-        <span>${patient.id}</span>
+        <span>${escapeHtml(patient.id)}</span>
       </div>
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>NAME:</span>
-        <span style="font-weight: bold;">${patient.name.toUpperCase()}</span>
+        <span style="font-weight: bold;">${escapeHtml(patient.name.toUpperCase())}</span>
       </div>
       ${patient.parentOrSpouseName ? `
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>PARENT/SPOUSE:</span>
-        <span>${patient.parentOrSpouseName.toUpperCase()}</span>
+        <span>${escapeHtml(patient.parentOrSpouseName.toUpperCase())}</span>
       </div>
       ` : ''}
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>AGE/GENDER:</span>
-        <span>${patient.age}Y / ${patient.gender.toUpperCase()}</span>
+        <span>${escapeHtml(patient.age)}Y / ${escapeHtml(patient.gender.toUpperCase())}</span>
       </div>
       ${patient.dob ? `
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>DOB:</span>
-        <span>${patient.dob}</span>
+        <span>${escapeHtml(patient.dob)}</span>
       </div>
       ` : ''}
       ${patient.bloodGroup ? `
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>BLOOD GRP:</span>
-        <span>${patient.bloodGroup}</span>
+        <span>${escapeHtml(patient.bloodGroup)}</span>
       </div>
       ` : ''}
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>MOBILE:</span>
-        <span>+91 ${patient.mobile}</span>
+        <span>+91 ${escapeHtml(patient.mobile)}</span>
       </div>
       ${patient.altMobile ? `
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>ALT MOBILE:</span>
-        <span>+91 ${patient.altMobile}</span>
+        <span>+91 ${escapeHtml(patient.altMobile)}</span>
       </div>
       ` : ''}
       ${patient.city ? `
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>CITY/LOC:</span>
-        <span>${patient.city}${patient.pincode ? ' - ' + patient.pincode : ''}</span>
+        <span>${escapeHtml(patient.city)}${patient.pincode ? ' - ' + escapeHtml(patient.pincode) : ''}</span>
       </div>
       ` : ''}
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>REF BY:</span>
-        <span>${patient.referringDoctorName || 'DIRECT'}</span>
+        <span>${escapeHtml(patient.referringDoctorName || 'DIRECT')}</span>
       </div>
 
       ${patient.specialInstructions ? `
       <div class="thermal-divider" style="border-top: 1px dashed #000; margin: 4px 0;"></div>
       <div style="font-size: 10px;">
-        <strong>INSTRUCTIONS:</strong> ${patient.specialInstructions}
+        <strong>INSTRUCTIONS:</strong> ${escapeHtml(patient.specialInstructions)}
       </div>
       ` : ''}
 
@@ -464,7 +465,7 @@ export function generatePatientThermal88mmHtml(
         <div style="font-size: 9px; text-align: center; color: #555;">No diagnostic tests prescribed</div>
       ` : thermalItems.map(item => `
         <div style="display: flex; justify-content: space-between; font-size: 10px; margin-bottom: 1px;">
-          <span>${item.name}</span>
+          <span>${escapeHtml(item.name)}</span>
           <span>Rs. ${item.price.toFixed(2)}</span>
         </div>
       `).join('')}
@@ -489,10 +490,10 @@ export function generatePatientThermal88mmHtml(
         ${patientBookings.slice(0, 3).map(b => `
           <div style="font-size: 10px; margin-bottom: 3px;">
             <div style="display: flex; justify-content: space-between;">
-              <span>${b.invoiceNumber}</span>
+              <span>${escapeHtml(b.invoiceNumber)}</span>
               <span>Rs. ${b.netPayable}</span>
             </div>
-            <div style="color: #333;">${b.testIds.map(tid => resolveDiagnosticTestItem(tid, tests).name).join(', ')}</div>
+            <div style="color: #333;">${escapeHtml(b.testIds.map(tid => resolveDiagnosticTestItem(tid, tests).name).join(', '))}</div>
           </div>
         `).join('')}
         <div class="thermal-divider" style="border-top: 1px dashed #000; margin: 4px 0;"></div>
@@ -503,7 +504,7 @@ export function generatePatientThermal88mmHtml(
       <div style="text-align: center; font-size: 10px; margin-top: 4px;">
         DOWNLOAD YOUR LAB REPORTS:<br />
         <span style="font-weight: bold;">http://10.251.9.231:5173/reports</span><br />
-        Enter Ref No: <strong>${patient.refNumber}</strong><br />
+        Enter Ref No: <strong>${escapeHtml(patient.refNumber)}</strong><br />
         *** Thank You ***
       </div>
     </div>
@@ -608,18 +609,18 @@ export function generateInvoiceA4Html(booking: TestBooking, patient: Patient, se
             LC
           </div>
           <div>
-            <h1 style="margin: 0; font-size: 22px; font-weight: 900; color: #1e3a8a; letter-spacing: -0.5px;">${settings.labName}</h1>
-            <p style="margin: 2px 0; font-size: 11px; color: #0284c7; font-weight: 600;">${settings.tagline}</p>
-            <p style="margin: 2px 0; font-size: 10px; color: #64748b;">${settings.address}, ${settings.cityState}</p>
-            <p style="margin: 2px 0; font-size: 10px; color: #64748b; font-family: monospace;">Phone: ${settings.phone} | GSTIN: ${settings.gstin}</p>
+            <h1 style="margin: 0; font-size: 22px; font-weight: 900; color: #1e3a8a; letter-spacing: -0.5px;">${escapeHtml(settings.labName)}</h1>
+            <p style="margin: 2px 0; font-size: 11px; color: #0284c7; font-weight: 600;">${escapeHtml(settings.tagline)}</p>
+            <p style="margin: 2px 0; font-size: 10px; color: #64748b;">${escapeHtml(settings.address)}, ${escapeHtml(settings.cityState)}</p>
+            <p style="margin: 2px 0; font-size: 10px; color: #64748b; font-family: monospace;">Phone: ${escapeHtml(settings.phone)} | GSTIN: ${escapeHtml(settings.gstin)}</p>
           </div>
         </div>
         <div style="text-align: right;">
           <div style="background: #1e3a8a; color: white; padding: 5px 12px; font-weight: 800; font-size: 13px; border-radius: 6px; display: inline-block; letter-spacing: 0.5px;">
             TAX INVOICE / RECEIPT
           </div>
-          <p style="margin: 5px 0 0; font-size: 14px; font-weight: 900; font-family: monospace; color: #1e3a8a;">${booking.invoiceNumber}</p>
-          <p style="margin: 2px 0; font-size: 11px; color: #64748b;">Date: ${new Date(booking.bookingDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })} ${new Date(booking.bookingDate).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
+          <p style="margin: 5px 0 0; font-size: 14px; font-weight: 900; font-family: monospace; color: #1e3a8a;">${escapeHtml(booking.invoiceNumber)}</p>
+          <p style="margin: 2px 0; font-size: 11px; color: #64748b;">Date: ${escapeHtml(new Date(booking.bookingDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }))} ${escapeHtml(new Date(booking.bookingDate).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}</p>
         </div>
       </div>
 
@@ -627,17 +628,17 @@ export function generateInvoiceA4Html(booking: TestBooking, patient: Patient, se
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px 16px; margin-bottom: 20px; font-size: 12px;">
         <div>
           <span style="font-size: 10px; color: #1e40af; text-transform: uppercase; font-weight: 700; letter-spacing: 0.5px;">Patient Demographics</span>
-          <div style="font-size: 15px; font-weight: 900; color: #0f172a; margin-top: 2px;">${patient.name}</div>
-          <div style="color: #475569; margin-top: 3px;">Age / Gender: <strong style="color: #0f172a;">${patient.age} Yrs / ${patient.gender}</strong></div>
-          <div style="color: #475569; margin-top: 2px;">Contact Mobile: <strong style="color: #0f172a; font-family: monospace;">+91 ${patient.mobile}</strong></div>
-          <div style="color: #475569; margin-top: 2px;">Patient Ref / ID: <strong style="font-family: monospace; color: #2563eb;">${patient.refNumber}</strong> <span style="color: #94a3b8;">(${patient.id})</span></div>
+          <div style="font-size: 15px; font-weight: 900; color: #0f172a; margin-top: 2px;">${escapeHtml(patient.name)}</div>
+          <div style="color: #475569; margin-top: 3px;">Age / Gender: <strong style="color: #0f172a;">${escapeHtml(patient.age)} Yrs / ${escapeHtml(patient.gender)}</strong></div>
+          <div style="color: #475569; margin-top: 2px;">Contact Mobile: <strong style="color: #0f172a; font-family: monospace;">+91 ${escapeHtml(patient.mobile)}</strong></div>
+          <div style="color: #475569; margin-top: 2px;">Patient Ref / ID: <strong style="font-family: monospace; color: #2563eb;">${escapeHtml(patient.refNumber)}</strong> <span style="color: #94a3b8;">(${escapeHtml(patient.id)})</span></div>
         </div>
         <div>
           <span style="font-size: 10px; color: #1e40af; text-transform: uppercase; font-weight: 700; letter-spacing: 0.5px;">Clinical &amp; Payment Reconciliation</span>
-          <div style="margin-top: 3px; color: #475569;">Referring Doctor: <strong style="color: #0f172a;">${booking.referringDoctorName || patient.referringDoctorName || 'Self / General OPD'}</strong></div>
-          <div style="margin-top: 2px; color: #475569;">Payment Method: <strong style="color: #0f172a;">${booking.paymentMethod}</strong></div>
+          <div style="margin-top: 3px; color: #475569;">Referring Doctor: <strong style="color: #0f172a;">${escapeHtml(booking.referringDoctorName || patient.referringDoctorName || 'Self / General OPD')}</strong></div>
+          <div style="margin-top: 2px; color: #475569;">Payment Method: <strong style="color: #0f172a;">${escapeHtml(booking.paymentMethod)}</strong></div>
           <div style="margin-top: 2px; color: #475569;">Payment Settlement: <strong style="color: ${booking.dueAmount <= 0 ? '#15803d' : '#b45309'}; font-weight: 700;">${booking.dueAmount <= 0 ? 'Fully Paid' : booking.paidAmount > 0 ? 'Partially Paid' : 'Payment Due'}</strong></div>
-          <div style="margin-top: 2px; color: #475569;">Specimen Status: <strong style="color: #0f172a;">${booking.status}</strong></div>
+          <div style="margin-top: 2px; color: #475569;">Specimen Status: <strong style="color: #0f172a;">${escapeHtml(booking.status)}</strong></div>
         </div>
       </div>
 
@@ -680,10 +681,10 @@ export function generateInvoiceA4Html(booking: TestBooking, patient: Patient, se
             ${catalogItems.map((item, idx) => `
               <tr style="border-bottom: 1px solid #e2e8f0; background: ${idx % 2 === 0 ? '#ffffff' : '#f8fafc'};">
                 <td style="padding: 8px 10px; color: #64748b; font-family: monospace;">${idx + 1}</td>
-                <td style="padding: 8px 10px; font-family: monospace; font-weight: 700; color: #2563eb;">${item.code}</td>
-                <td style="padding: 8px 10px; font-weight: 700; color: #0f172a;">${item.name}</td>
-                <td style="padding: 8px 10px; color: #64748b;">${item.department}</td>
-                <td style="padding: 8px 10px; color: #64748b;">${item.specimen}</td>
+                <td style="padding: 8px 10px; font-family: monospace; font-weight: 700; color: #2563eb;">${escapeHtml(item.code)}</td>
+                <td style="padding: 8px 10px; font-weight: 700; color: #0f172a;">${escapeHtml(item.name)}</td>
+                <td style="padding: 8px 10px; color: #64748b;">${escapeHtml(item.department)}</td>
+                <td style="padding: 8px 10px; color: #64748b;">${escapeHtml(item.specimen)}</td>
                 <td style="padding: 8px 10px; text-align: right; font-family: monospace; font-weight: 700; color: #0f172a;">₹${item.price.toFixed(2)}</td>
               </tr>
             `).join('')}
@@ -732,7 +733,7 @@ export function generateInvoiceA4Html(booking: TestBooking, patient: Patient, se
             <span style="font-family: monospace; color: #1d4ed8;">₹${booking.netPayable.toFixed(2)}</span>
           </div>
           <div style="display: flex; justify-content: space-between; padding: 4px 0; color: #059669; font-weight: 700;">
-            <span>Paid Amount (${booking.paymentMethod}):</span>
+            <span>Paid Amount (${escapeHtml(booking.paymentMethod)}):</span>
             <span style="font-family: monospace;">₹${booking.paidAmount.toFixed(2)}</span>
           </div>
           <div style="display: flex; justify-content: space-between; padding: 4px 0; font-weight: 800; color: ${booking.dueAmount > 0 ? '#dc2626' : '#64748b'}; border-top: 1px dashed #cbd5e1;">
@@ -745,8 +746,8 @@ export function generateInvoiceA4Html(booking: TestBooking, patient: Patient, se
       <!-- Footer & Instructions -->
       <div style="border-top: 1px solid #cbd5e1; padding-top: 14px; display: flex; justify-content: space-between; font-size: 10px; color: #64748b;">
         <div>
-          <span>1. Please quote Reference Number <strong>${patient.refNumber}</strong> or Invoice <strong>${booking.invoiceNumber}</strong> to collect reports.</span><br />
-          <span>2. Access &amp; download reports online at <strong>${settings.website || 'http://10.251.9.231:5173/reports'}</strong>.</span>
+          <span>1. Please quote Reference Number <strong>${escapeHtml(patient.refNumber)}</strong> or Invoice <strong>${escapeHtml(booking.invoiceNumber)}</strong> to collect reports.</span><br />
+          <span>2. Access &amp; download reports online at <strong>${escapeHtml(settings.website || 'http://10.251.9.231:5173/reports')}</strong>.</span>
         </div>
         <div style="text-align: right;">
           <div style="height: 35px;"></div>
@@ -776,11 +777,11 @@ export function generateInvoiceThermal88mmHtml(booking: TestBooking, patient: Pa
   return `
     <div style="width: 76mm; margin: 0 auto; padding: 4px; font-family: 'Courier New', Courier, monospace; font-size: 11px; line-height: 1.3; color: #000;">
       <div class="thermal-title" style="font-size: 14px; font-weight: 900; text-align: center; text-transform: uppercase;">
-        ${settings.labName}
+        ${escapeHtml(settings.labName)}
       </div>
       <div class="thermal-subtitle" style="font-size: 10px; text-align: center; margin-bottom: 4px;">
-        ${settings.tagline}<br />
-        Ph: ${settings.phone} | GST: ${settings.gstin}
+        ${escapeHtml(settings.tagline)}<br />
+        Ph: ${escapeHtml(settings.phone)} | GST: ${escapeHtml(settings.gstin)}
       </div>
 
       <div class="thermal-divider" style="border-top: 1px dashed #000; margin: 4px 0;"></div>
@@ -791,31 +792,31 @@ export function generateInvoiceThermal88mmHtml(booking: TestBooking, patient: Pa
 
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>BILL NO:</span>
-        <span style="font-weight: bold;">${booking.invoiceNumber}</span>
+        <span style="font-weight: bold;">${escapeHtml(booking.invoiceNumber)}</span>
       </div>
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>DATE:</span>
-        <span>${new Date(booking.bookingDate).toLocaleDateString()} ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+        <span>${escapeHtml(new Date(booking.bookingDate).toLocaleDateString())} ${escapeHtml(new Date(booking.bookingDate).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}</span>
       </div>
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>REF NO:</span>
-        <span style="font-weight: bold;">${patient.refNumber}</span>
+        <span style="font-weight: bold;">${escapeHtml(patient.refNumber)}</span>
       </div>
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>PATIENT:</span>
-        <span style="font-weight: bold;">${patient.name.toUpperCase()}</span>
+        <span style="font-weight: bold;">${escapeHtml(patient.name.toUpperCase())}</span>
       </div>
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>AGE/SEX:</span>
-        <span>${patient.age}Y / ${patient.gender.toUpperCase()}</span>
+        <span>${escapeHtml(patient.age)}Y / ${escapeHtml(patient.gender.toUpperCase())}</span>
       </div>
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>PHONE:</span>
-        <span>+91 ${patient.mobile}</span>
+        <span>+91 ${escapeHtml(patient.mobile)}</span>
       </div>
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>REF DOC:</span>
-        <span>${booking.referringDoctorName || patient.referringDoctorName || 'DIRECT'}</span>
+        <span>${escapeHtml(booking.referringDoctorName || patient.referringDoctorName || 'DIRECT')}</span>
       </div>
 
       <div class="thermal-divider" style="border-top: 1px dashed #000; margin: 4px 0;"></div>
@@ -826,7 +827,7 @@ export function generateInvoiceThermal88mmHtml(booking: TestBooking, patient: Pa
       </div>
       ${resolvedTests.map(t => `
         <div style="display: flex; justify-content: space-between; font-size: 10px; margin-bottom: 2px;">
-          <span>${t.name}</span>
+          <span>${escapeHtml(t.name)}</span>
           <span>${t.price.toFixed(2)}</span>
         </div>
       `).join('')}
@@ -846,7 +847,7 @@ export function generateInvoiceThermal88mmHtml(booking: TestBooking, patient: Pa
         <span>Rs. ${booking.netPayable.toFixed(2)}</span>
       </div>
       <div class="thermal-row" style="display: flex; justify-content: space-between; font-weight: bold;">
-        <span>PAID (${booking.paymentMethod}):</span>
+        <span>PAID (${escapeHtml(booking.paymentMethod)}):</span>
         <span>Rs. ${booking.paidAmount.toFixed(2)}</span>
       </div>
       <div class="thermal-row" style="display: flex; justify-content: space-between; font-weight: bold;">
@@ -859,7 +860,7 @@ export function generateInvoiceThermal88mmHtml(booking: TestBooking, patient: Pa
       <div style="text-align: center; font-size: 10px; margin-top: 4px;">
         GET REPORTS ONLINE:<br />
         <span style="font-weight: bold;">http://10.251.9.231:5173/reports</span><br />
-        Ref: <strong>${patient.refNumber}</strong> | Mobile: <strong>${patient.mobile}</strong><br />
+        Ref: <strong>${escapeHtml(patient.refNumber)}</strong> | Mobile: <strong>${escapeHtml(patient.mobile)}</strong><br />
         *** Thank You For Choosing Us ***
       </div>
     </div>
@@ -913,7 +914,7 @@ function generateBarcodeSvgMarkup(value: string, width = 200, height = 40): stri
         </g>
       </svg>
       <span style="font-family: monospace; font-size: 11px; font-weight: 700; letter-spacing: 2px; color: #334155; margin-top: 2px;">
-        *${value}*
+        *${escapeHtml(value)}*
       </span>
     </div>
   `;
@@ -938,7 +939,8 @@ export function generateSampleAccessionCardOnlyHtml(
     <html>
       <head>
         <meta charset="utf-8" />
-        <title>Barcode-${sample.barcode}</title>
+        <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' data: blob:; script-src 'none'; object-src 'none';" />
+        <title>Barcode-${escapeHtml(sample.barcode)}</title>
         <style>
           @page {
             size: ${isThermal ? '80mm auto' : 'auto'};
@@ -1007,20 +1009,20 @@ export function generateSampleAccessionCardOnlyHtml(
       <body>
         <div class="specimen-card">
           <div class="top-row">
-            <span>${settings.labName}</span>
-            <span>${sample.containerType}</span>
+            <span>${escapeHtml(settings.labName)}</span>
+            <span>${escapeHtml(sample.containerType)}</span>
           </div>
           <div class="patient-title">
-            ${sample.patientName}
+            ${escapeHtml(sample.patientName)}
           </div>
           <div class="ref-id-row">
-            Ref: ${sample.patientRef || ''} • ID: ${sample.patientId || ''}
+            Ref: ${escapeHtml(sample.patientRef || '')} • ID: ${escapeHtml(sample.patientId || '')}
           </div>
           <div class="barcode-container">
             ${barcodeSvg}
           </div>
           <div class="tests-list">
-            ${sample.testNames.join(', ')}
+            ${escapeHtml(sample.testNames.join(', '))}
           </div>
         </div>
       </body>
@@ -1044,23 +1046,23 @@ export function generateBarcodeLabelThermalHtml(
 ): string {
   return `
     <div style="width: 76mm; margin: 0 auto; padding: 4px; font-family: 'Courier New', Courier, monospace; font-size: 11px; line-height: 1.3; color: #000; text-align: center;">
-      <div style="font-size: 13px; font-weight: 900; text-transform: uppercase;">${settings.labName}</div>
+      <div style="font-size: 13px; font-weight: 900; text-transform: uppercase;">${escapeHtml(settings.labName)}</div>
       <div style="font-size: 9px; margin-bottom: 3px;">SAMPLE SPECIMEN VACUTAINER</div>
       <div style="border-top: 1px dashed #000; margin: 3px 0;"></div>
       <div style="display: flex; justify-content: space-between; font-size: 10px; font-weight: bold; margin-bottom: 2px;">
-        <span>TYPE: ${barcodeData.containerType.toUpperCase()}</span>
+        <span>TYPE: ${escapeHtml(barcodeData.containerType.toUpperCase())}</span>
         <span>${barcodeData.collectedAt ? new Date(barcodeData.collectedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
       </div>
       <div style="text-align: left; margin: 2px 0;">
-        <div style="font-size: 12px; font-weight: 900;">${barcodeData.patientName.toUpperCase()}</div>
-        <div style="font-size: 10px;">REF: <span style="font-weight: bold;">${barcodeData.patientRef}</span></div>
+        <div style="font-size: 12px; font-weight: 900;">${escapeHtml(barcodeData.patientName.toUpperCase())}</div>
+        <div style="font-size: 10px;">REF: <span style="font-weight: bold;">${escapeHtml(barcodeData.patientRef)}</span></div>
       </div>
       <div style="border: 1px solid #000; padding: 6px; margin: 4px 0; background: #fff;">
-        <div style="font-size: 20px; font-weight: 900; letter-spacing: 3px; font-family: monospace;">*${barcodeData.barcode}*</div>
-        <div style="font-size: 10px; font-weight: bold; font-family: monospace; margin-top: 2px;">BARCODE: ${barcodeData.barcode}</div>
+        <div style="font-size: 20px; font-weight: 900; letter-spacing: 3px; font-family: monospace;">*${escapeHtml(barcodeData.barcode)}*</div>
+        <div style="font-size: 10px; font-weight: bold; font-family: monospace; margin-top: 2px;">BARCODE: ${escapeHtml(barcodeData.barcode)}</div>
       </div>
       <div style="text-align: left; font-size: 9px; margin-top: 2px;">
-        <strong>TESTS:</strong> ${barcodeData.testNames.join(', ')}
+        <strong>TESTS:</strong> ${escapeHtml(barcodeData.testNames.join(', '))}
       </div>
       <div style="border-top: 1px dashed #000; margin: 3px 0;"></div>
       <div style="font-size: 8px;">Keep Refrigerated (2-8°C) • Laboratory Tracking</div>
@@ -1075,21 +1077,21 @@ export function generateReportSummaryThermal88mmHtml(report: DiagnosticReport, s
   return `
     <div style="width: 76mm; margin: 0 auto; padding: 4px; font-family: 'Courier New', Courier, monospace; font-size: 11px; line-height: 1.3; color: #000;">
       <div style="font-size: 13px; font-weight: 900; text-align: center; text-transform: uppercase;">
-        ${settings.labName}
+        ${escapeHtml(settings.labName)}
       </div>
       <div style="font-size: 10px; text-align: center;">
-        ${settings.tagline}<br />
-        Accredited ISO 15189:2022 • Ph: ${settings.phone}
+        ${escapeHtml(settings.tagline)}<br />
+        Accredited ISO 15189:2022 • Ph: ${escapeHtml(settings.phone)}
       </div>
       <div style="border-top: 1px dashed #000; margin: 4px 0;"></div>
       <div style="text-align: center; font-weight: bold; font-size: 12px;">DIAGNOSTIC TEST SUMMARY</div>
       <div style="border-top: 1px dashed #000; margin: 4px 0;"></div>
 
-      <div style="display: flex; justify-content: space-between;"><span>REP NO:</span><span style="font-weight: bold;">${report.reportNumber}</span></div>
-      <div style="display: flex; justify-content: space-between;"><span>DATE:</span><span>${new Date(report.sampleCollectionDate).toLocaleDateString()}</span></div>
-      <div style="display: flex; justify-content: space-between;"><span>PATIENT:</span><span style="font-weight: bold;">${report.patientName.toUpperCase()}</span></div>
-      <div style="display: flex; justify-content: space-between;"><span>REF NO:</span><span style="font-weight: bold;">${report.patientRef}</span></div>
-      <div style="display: flex; justify-content: space-between;"><span>STATUS:</span><span style="font-weight: bold;">${report.status}</span></div>
+      <div style="display: flex; justify-content: space-between;"><span>REP NO:</span><span style="font-weight: bold;">${escapeHtml(report.reportNumber)}</span></div>
+      <div style="display: flex; justify-content: space-between;"><span>DATE:</span><span>${escapeHtml(new Date(report.sampleCollectionDate).toLocaleDateString())}</span></div>
+      <div style="display: flex; justify-content: space-between;"><span>PATIENT:</span><span style="font-weight: bold;">${escapeHtml(report.patientName.toUpperCase())}</span></div>
+      <div style="display: flex; justify-content: space-between;"><span>REF NO:</span><span style="font-weight: bold;">${escapeHtml(report.patientRef)}</span></div>
+      <div style="display: flex; justify-content: space-between;"><span>STATUS:</span><span style="font-weight: bold;">${escapeHtml(report.status)}</span></div>
 
       <div style="border-top: 1px dashed #000; margin: 4px 0;"></div>
       <div style="font-weight: bold; font-size: 10px; display: flex; justify-content: space-between;">
@@ -1099,19 +1101,19 @@ export function generateReportSummaryThermal88mmHtml(report: DiagnosticReport, s
       <div style="border-top: 1px dashed #000; margin: 2px 0;"></div>
 
       ${report.testGroups.map(grp => `
-        <div style="font-weight: bold; font-size: 10px; margin-top: 3px; text-decoration: underline;">${grp.testName.toUpperCase()}</div>
+        <div style="font-weight: bold; font-size: 10px; margin-top: 3px; text-decoration: underline;">${escapeHtml(grp.testName.toUpperCase())}</div>
         ${grp.parameters.map(r => `
           <div style="display: flex; justify-content: space-between; font-size: 10px; margin-bottom: 1px;">
-            <span>${r.parameterName}</span>
+            <span>${escapeHtml(r.parameterName)}</span>
             <span style="font-weight: ${r.flag !== 'NORMAL' ? 'bold' : 'normal'};">
-              ${r.observedValue} ${r.unit} ${r.flag !== 'NORMAL' ? `[${r.flag}]` : ''}
+              ${escapeHtml(r.observedValue)} ${escapeHtml(r.unit)} ${r.flag !== 'NORMAL' ? `[${escapeHtml(r.flag)}]` : ''}
             </span>
           </div>
         `).join('')}
       `).join('')}
 
       <div style="border-top: 1px dashed #000; margin: 4px 0;"></div>
-      <div style="font-size: 9px;">VERIFIED BY: <strong>${report.pathologistName || 'Senior Pathologist'}</strong></div>
+      <div style="font-size: 9px;">VERIFIED BY: <strong>${escapeHtml(report.pathologistName || 'Senior Pathologist')}</strong></div>
       <div style="font-size: 9px;">DIGITALLY SIGNED & NABL VALIDATED</div>
       <div style="border-top: 1px dashed #000; margin: 4px 0;"></div>
       <div style="text-align: center; font-size: 9px;">Full official report with graphs available online at:<br /><strong>http://10.251.9.231:5173/reports</strong></div>
@@ -1138,7 +1140,7 @@ export function generateDailySummaryThermal88mmHtml(
   return `
     <div style="width: 76mm; margin: 0 auto; padding: 4px; font-family: 'Courier New', Courier, monospace; font-size: 11px; line-height: 1.3; color: #000;">
       <div style="font-size: 13px; font-weight: 900; text-align: center; text-transform: uppercase;">
-        ${settings.labName}
+        ${escapeHtml(settings.labName)}
       </div>
       <div style="font-size: 10px; text-align: center;">
         DAILY MIS & REVENUE SUMMARY<br />
@@ -1146,8 +1148,8 @@ export function generateDailySummaryThermal88mmHtml(
       </div>
       <div style="border-top: 1px dashed #000; margin: 4px 0;"></div>
 
-      <div style="display: flex; justify-content: space-between;"><span>PATIENTS BILLED:</span><span style="font-weight: bold;">${summaryData.totalPatients}</span></div>
-      <div style="display: flex; justify-content: space-between;"><span>TESTS PERFORMED:</span><span style="font-weight: bold;">${summaryData.totalTests}</span></div>
+      <div style="display: flex; justify-content: space-between;"><span>PATIENTS BILLED:</span><span style="font-weight: bold;">${escapeHtml(summaryData.totalPatients)}</span></div>
+      <div style="display: flex; justify-content: space-between;"><span>TESTS PERFORMED:</span><span style="font-weight: bold;">${escapeHtml(summaryData.totalTests)}</span></div>
       <div style="border-top: 1px dashed #000; margin: 4px 0;"></div>
 
       <div style="font-weight: bold; margin-bottom: 2px;">PAYMENT MODE BREAKDOWN</div>
@@ -1201,17 +1203,17 @@ export function generateDuePaymentReceiptA4Html(
       <!-- Header -->
       <div style="display: flex; justify-content: space-between; border-bottom: 2px solid #16a34a; padding-bottom: 14px; margin-bottom: 18px;">
         <div>
-          <h1 style="margin: 0; font-size: 24px; font-weight: 900; color: #0f172a;">${settings.labName}</h1>
-          <p style="margin: 3px 0; font-size: 11px; color: #0d9488; font-weight: 700;">${settings.tagline}</p>
-          <p style="margin: 2px 0; font-size: 11px; color: #64748b;">${settings.address}, ${settings.cityState}</p>
-          <p style="margin: 2px 0; font-size: 11px; color: #64748b; font-family: monospace;">Ph: ${settings.phone} | GSTIN: ${settings.gstin}</p>
+          <h1 style="margin: 0; font-size: 24px; font-weight: 900; color: #0f172a;">${escapeHtml(settings.labName)}</h1>
+          <p style="margin: 3px 0; font-size: 11px; color: #0d9488; font-weight: 700;">${escapeHtml(settings.tagline)}</p>
+          <p style="margin: 2px 0; font-size: 11px; color: #64748b;">${escapeHtml(settings.address)}, ${escapeHtml(settings.cityState)}</p>
+          <p style="margin: 2px 0; font-size: 11px; color: #64748b; font-family: monospace;">Ph: ${escapeHtml(settings.phone)} | GSTIN: ${escapeHtml(settings.gstin)}</p>
         </div>
         <div style="text-align: right;">
           <div style="background: #15803d; color: #ffffff; padding: 6px 14px; font-weight: 800; font-size: 13px; border-radius: 6px; display: inline-block; text-transform: uppercase;">
             DUE PAYMENT RECEIPT
           </div>
-          <p style="margin: 6px 0 0; font-size: 13px; font-weight: 800; font-family: monospace; color: #0f172a;">${data.receiptNumber}</p>
-          <p style="margin: 2px 0; font-size: 11px; color: #64748b;">Date: ${data.date || new Date().toLocaleString()}</p>
+          <p style="margin: 6px 0 0; font-size: 13px; font-weight: 800; font-family: monospace; color: #0f172a;">${escapeHtml(data.receiptNumber)}</p>
+          <p style="margin: 2px 0; font-size: 11px; color: #64748b;">Date: ${escapeHtml(data.date || new Date().toLocaleString())}</p>
         </div>
       </div>
 
@@ -1219,18 +1221,18 @@ export function generateDuePaymentReceiptA4Html(
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 16px; margin-bottom: 20px; font-size: 12px;">
         <div>
           <span style="font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 700; display: block;">Patient Demographics</span>
-          <div style="font-size: 15px; font-weight: 800; color: #0f172a; margin-top: 2px;">${data.patient.name}</div>
-          ${data.patient.parentOrSpouseName ? `<div style="color: #475569; margin-top: 2px;">Relation: <strong>${data.patient.parentOrSpouseName}</strong></div>` : ''}
-          <div style="color: #475569; margin-top: 2px;">Age/Gender: <strong>${data.patient.age} Yrs / ${data.patient.gender}</strong></div>
-          <div style="color: #475569; margin-top: 2px;">Contact Mobile: <strong style="font-family: monospace;">+91 ${data.patient.mobile}</strong></div>
-          <div style="color: #475569; margin-top: 2px;">Ref No: <strong style="font-family: monospace; color: #2563eb;">${data.patient.refNumber}</strong> (UHID: ${data.patient.id})</div>
+          <div style="font-size: 15px; font-weight: 800; color: #0f172a; margin-top: 2px;">${escapeHtml(data.patient.name)}</div>
+          ${data.patient.parentOrSpouseName ? `<div style="color: #475569; margin-top: 2px;">Relation: <strong>${escapeHtml(data.patient.parentOrSpouseName)}</strong></div>` : ''}
+          <div style="color: #475569; margin-top: 2px;">Age/Gender: <strong>${escapeHtml(data.patient.age)} Yrs / ${escapeHtml(data.patient.gender)}</strong></div>
+          <div style="color: #475569; margin-top: 2px;">Contact Mobile: <strong style="font-family: monospace;">+91 ${escapeHtml(data.patient.mobile)}</strong></div>
+          <div style="color: #475569; margin-top: 2px;">Ref No: <strong style="font-family: monospace; color: #2563eb;">${escapeHtml(data.patient.refNumber)}</strong> (UHID: ${escapeHtml(data.patient.id)})</div>
         </div>
         <div>
           <span style="font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 700; display: block;">Settlement & Clinical Meta</span>
-          <div style="margin-top: 2px; color: #475569;">Referring Doctor: <strong>${data.patient.referringDoctorName || 'Self / Direct'}</strong></div>
-          <div style="margin-top: 2px; color: #475569;">Payment Method: <strong style="color: #0f172a;">${data.paymentMethod}</strong></div>
+          <div style="margin-top: 2px; color: #475569;">Referring Doctor: <strong>${escapeHtml(data.patient.referringDoctorName || 'Self / Direct')}</strong></div>
+          <div style="margin-top: 2px; color: #475569;">Payment Method: <strong style="color: #0f172a;">${escapeHtml(data.paymentMethod)}</strong></div>
           <div style="margin-top: 2px; color: #475569;">Account Status: <strong style="color: ${isFullyCleared ? '#16a34a' : '#d97706'};">${isFullyCleared ? 'DUE FULLY CLEARED' : 'PARTIALLY CLEARED'}</strong></div>
-          ${data.notes ? `<div style="margin-top: 2px; color: #64748b;">Remarks: <em>${data.notes}</em></div>` : ''}
+          ${data.notes ? `<div style="margin-top: 2px; color: #64748b;">Remarks: <em>${escapeHtml(data.notes)}</em></div>` : ''}
         </div>
       </div>
 
@@ -1255,7 +1257,7 @@ export function generateDuePaymentReceiptA4Html(
           <tr style="border-bottom: 2px solid #cbd5e1; background: #f0fdf4;">
             <td style="padding: 10px;">
               <strong style="color: #15803d;">Amount Paid & Collected Now</strong>
-              <div style="font-size: 11px; color: #166534;">Received via <strong>${data.paymentMethod}</strong> (Official Receipt #${data.receiptNumber})</div>
+              <div style="font-size: 11px; color: #166534;">Received via <strong>${escapeHtml(data.paymentMethod)}</strong> (Official Receipt #${escapeHtml(data.receiptNumber)})</div>
             </td>
             <td style="padding: 10px; text-align: center;">
               <span style="background: #dcfce7; color: #15803d; font-weight: 800; font-size: 10px; padding: 3px 8px; border-radius: 4px; border: 1px solid #86efac;">PAID IN FULL</span>
@@ -1292,7 +1294,7 @@ export function generateDuePaymentReceiptA4Html(
       <div style="border-top: 1px solid #cbd5e1; padding-top: 14px; display: flex; justify-content: space-between; font-size: 10px; color: #64748b;">
         <div>
           <span>1. This is a computer generated official due settlement cash voucher.</span><br />
-          <span>2. Access & check your live account ledger online at <strong>${settings.website || 'http://10.251.9.231:5173/reports'}</strong>.</span>
+          <span>2. Access & check your live account ledger online at <strong>${escapeHtml(settings.website || 'http://10.251.9.231:5173/reports')}</strong>.</span>
         </div>
         <div style="text-align: right;">
           <div style="height: 35px;"></div>
@@ -1323,11 +1325,11 @@ export function generateDuePaymentReceiptThermal88mmHtml(
   return `
     <div style="width: 76mm; margin: 0 auto; padding: 4px; font-family: 'Courier New', Courier, monospace; font-size: 11px; line-height: 1.3; color: #000;">
       <div class="thermal-title" style="font-size: 14px; font-weight: 900; text-align: center; text-transform: uppercase;">
-        ${settings.labName}
+        ${escapeHtml(settings.labName)}
       </div>
       <div class="thermal-subtitle" style="font-size: 10px; text-align: center; margin-bottom: 4px;">
-        ${settings.tagline}<br />
-        Ph: ${settings.phone} | GST: ${settings.gstin}
+        ${escapeHtml(settings.tagline)}<br />
+        Ph: ${escapeHtml(settings.phone)} | GST: ${escapeHtml(settings.gstin)}
       </div>
 
       <div class="thermal-divider" style="border-top: 1px dashed #000; margin: 4px 0;"></div>
@@ -1338,7 +1340,7 @@ export function generateDuePaymentReceiptThermal88mmHtml(
 
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>RCP NO:</span>
-        <span style="font-weight: bold;">${data.receiptNumber}</span>
+        <span style="font-weight: bold;">${escapeHtml(data.receiptNumber)}</span>
       </div>
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>DATE:</span>
@@ -1346,15 +1348,15 @@ export function generateDuePaymentReceiptThermal88mmHtml(
       </div>
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>PATIENT:</span>
-        <span style="font-weight: bold;">${data.patient.name.toUpperCase()}</span>
+        <span style="font-weight: bold;">${escapeHtml(data.patient.name.toUpperCase())}</span>
       </div>
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>REF NO:</span>
-        <span style="font-weight: bold;">${data.patient.refNumber}</span>
+        <span style="font-weight: bold;">${escapeHtml(data.patient.refNumber)}</span>
       </div>
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>MOBILE:</span>
-        <span>+91 ${data.patient.mobile}</span>
+        <span>+91 ${escapeHtml(data.patient.mobile)}</span>
       </div>
 
       <div class="thermal-divider" style="border-top: 1px dashed #000; margin: 4px 0;"></div>
@@ -1364,7 +1366,7 @@ export function generateDuePaymentReceiptThermal88mmHtml(
         <span>Rs. ${data.previousBalance.toFixed(2)}</span>
       </div>
       <div class="thermal-row" style="display: flex; justify-content: space-between; font-weight: 900; font-size: 12px;">
-        <span>PAID (${data.paymentMethod}):</span>
+        <span>PAID (${escapeHtml(data.paymentMethod)}):</span>
         <span>Rs. ${data.amountPaid.toFixed(2)}</span>
       </div>
       <div class="thermal-row" style="display: flex; justify-content: space-between; font-weight: bold;">
@@ -1380,7 +1382,7 @@ export function generateDuePaymentReceiptThermal88mmHtml(
 
       <div style="text-align: center; font-size: 9px; margin-top: 4px;">
         Access Reports & Account Online:<br />
-        <strong>${settings.website || 'http://10.251.9.231:5173/reports'}</strong><br />
+        <strong>${escapeHtml(settings.website || 'http://10.251.9.231:5173/reports')}</strong><br />
         *** Thank You For Choosing Us ***
       </div>
     </div>
@@ -1431,20 +1433,20 @@ export function generateAppointmentA4Html(
       <!-- Header -->
       <div style="display: flex; justify-content: space-between; border-bottom: 2px solid #2563eb; padding-bottom: 14px; margin-bottom: 18px;">
         <div>
-          <h1 style="margin: 0; font-size: 24px; font-weight: 900; color: #0f172a;">${settings.labName}</h1>
-          <p style="margin: 3px 0; font-size: 11px; color: #2563eb; font-weight: 700;">${settings.tagline}</p>
-          <p style="margin: 2px 0; font-size: 11px; color: #64748b;">${settings.address}, ${settings.cityState}</p>
-          <p style="margin: 2px 0; font-size: 11px; color: #64748b; font-family: monospace;">Ph: ${settings.phone} | GSTIN: ${settings.gstin}</p>
+          <h1 style="margin: 0; font-size: 24px; font-weight: 900; color: #0f172a;">${escapeHtml(settings.labName)}</h1>
+          <p style="margin: 3px 0; font-size: 11px; color: #2563eb; font-weight: 700;">${escapeHtml(settings.tagline)}</p>
+          <p style="margin: 2px 0; font-size: 11px; color: #64748b;">${escapeHtml(settings.address)}, ${escapeHtml(settings.cityState)}</p>
+          <p style="margin: 2px 0; font-size: 11px; color: #64748b; font-family: monospace;">Ph: ${escapeHtml(settings.phone)} | GSTIN: ${escapeHtml(settings.gstin)}</p>
         </div>
         <div style="text-align: right;">
           <div style="background: ${isHome ? '#0d9488' : '#2563eb'}; color: #ffffff; padding: 6px 14px; font-weight: 800; font-size: 12px; border-radius: 6px; display: inline-block; text-transform: uppercase;">
             ${isHome ? 'HOME PHLEBOTOMY VISIT' : 'IN-LAB APPOINTMENT SLIP'}
           </div>
-          <p style="margin: 6px 0 0; font-size: 15px; font-weight: 800; font-family: monospace; color: #0f172a;">${appointment.id}</p>
+          <p style="margin: 6px 0 0; font-size: 15px; font-weight: 800; font-family: monospace; color: #0f172a;">${escapeHtml(appointment.id)}</p>
           <p style="margin: 2px 0; font-size: 11px; color: #64748b;">Status: <strong style="color: ${
             appointment.status === 'COMPLETED' ? '#16a34a' :
             appointment.status === 'CANCELLED' ? '#dc2626' : '#2563eb'
-          };">${appointment.status}</strong></p>
+          };">${escapeHtml(appointment.status)}</strong></p>
         </div>
       </div>
 
@@ -1452,25 +1454,25 @@ export function generateAppointmentA4Html(
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 16px; margin-bottom: 20px; font-size: 12px;">
         <div>
           <span style="font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 700; display: block;">Patient Information</span>
-          <div style="font-size: 15px; font-weight: 800; color: #0f172a; margin-top: 2px;">${appointment.patientName}</div>
-          ${appointment.parentOrSpouseName ? `<div style="color: #475569; margin-top: 2px;">Relation: <strong>${appointment.parentOrSpouseName}</strong></div>` : ''}
-          <div style="color: #475569; margin-top: 2px;">Contact Mobile: <strong style="font-family: monospace;">+91 ${appointment.mobile}</strong></div>
+          <div style="font-size: 15px; font-weight: 800; color: #0f172a; margin-top: 2px;">${escapeHtml(appointment.patientName)}</div>
+          ${appointment.parentOrSpouseName ? `<div style="color: #475569; margin-top: 2px;">Relation: <strong>${escapeHtml(appointment.parentOrSpouseName)}</strong></div>` : ''}
+          <div style="color: #475569; margin-top: 2px;">Contact Mobile: <strong style="font-family: monospace;">+91 ${escapeHtml(appointment.mobile)}</strong></div>
           <div style="color: #475569; margin-top: 2px;">Visit Mode: <strong style="color: ${isHome ? '#0d9488' : '#2563eb'};">${isHome ? 'Home Sample Collection' : 'Walk-In Diagnostic Center'}</strong></div>
           ${isHome && appointment.collectionAddress ? `
             <div style="color: #475569; margin-top: 4px; padding: 4px 8px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px;">
               <span style="font-size: 10px; color: #dc2626; font-weight: 700; display: block;">Phlebotomy Address:</span>
-              ${appointment.collectionAddress}
+              ${escapeHtml(appointment.collectionAddress)}
             </div>
           ` : ''}
         </div>
         <div>
           <span style="font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 700; display: block;">Schedule & Logistics</span>
-          <div style="margin-top: 2px; color: #475569;">Scheduled Visit Date: <strong style="color: #0f172a;">${appointment.date}</strong></div>
-          <div style="margin-top: 2px; color: #475569;">Time Window: <strong style="color: #0f172a;">${appointment.time}</strong></div>
-          <div style="margin-top: 2px; color: #475569;">Booked At: <span>${new Date(appointment.createdAt).toLocaleString()}</span></div>
+          <div style="margin-top: 2px; color: #475569;">Scheduled Visit Date: <strong style="color: #0f172a;">${escapeHtml(appointment.date)}</strong></div>
+          <div style="margin-top: 2px; color: #475569;">Time Window: <strong style="color: #0f172a;">${escapeHtml(appointment.time)}</strong></div>
+          <div style="margin-top: 2px; color: #475569;">Booked At: <span>${escapeHtml(new Date(appointment.createdAt).toLocaleString())}</span></div>
           ${appointment.notes ? `
             <div style="margin-top: 6px; padding: 4px 8px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 6px; color: #1e40af; font-size: 11px;">
-              <strong>Special Instructions:</strong> <em>"${appointment.notes}"</em>
+              <strong>Special Instructions:</strong> <em>"${escapeHtml(appointment.notes)}"</em>
             </div>
           ` : ''}
         </div>
@@ -1502,16 +1504,16 @@ export function generateAppointmentA4Html(
             ${appointmentTests.map((t, idx) => `
               <tr style="border-bottom: 1px solid #e2e8f0;">
                 <td style="padding: 8px 10px; color: #64748b; font-family: monospace;">${idx + 1}</td>
-                <td style="padding: 8px 10px; font-weight: 600; color: #0f172a;">${t.name} <span style="font-size: 10px; color: #64748b;">(${t.code})</span></td>
-                <td style="padding: 8px 10px; color: #475569;">${t.category}</td>
-                <td style="padding: 8px 10px; color: #475569;">${t.sampleType || 'Blood'}</td>
+                <td style="padding: 8px 10px; font-weight: 600; color: #0f172a;">${escapeHtml(t.name)} <span style="font-size: 10px; color: #64748b;">(${escapeHtml(t.code)})</span></td>
+                <td style="padding: 8px 10px; color: #475569;">${escapeHtml(t.category)}</td>
+                <td style="padding: 8px 10px; color: #475569;">${escapeHtml(t.sampleType || 'Blood')}</td>
                 <td style="padding: 8px 10px; text-align: right; font-family: monospace; font-weight: 700; color: #0f172a;">₹${t.price.toFixed(2)}</td>
               </tr>
             `).join('')}
             ${appointmentPackages.map((pkg, idx) => `
               <tr style="border-bottom: 1px solid #e2e8f0; background: #faf5ff;">
                 <td style="padding: 8px 10px; color: #64748b; font-family: monospace;">${appointmentTests.length + idx + 1}</td>
-                <td style="padding: 8px 10px; font-weight: 600; color: #7e22ce;">${pkg.name} <span style="font-size: 10px; background: #f3e8ff; padding: 2px 5px; border-radius: 4px;">PACKAGE</span></td>
+                <td style="padding: 8px 10px; font-weight: 600; color: #7e22ce;">${escapeHtml(pkg.name)} <span style="font-size: 10px; background: #f3e8ff; padding: 2px 5px; border-radius: 4px;">PACKAGE</span></td>
                 <td style="padding: 8px 10px; color: #475569;">Preventive Health</td>
                 <td style="padding: 8px 10px; color: #475569;">Multiple</td>
                 <td style="padding: 8px 10px; text-align: right; font-family: monospace; font-weight: 700; color: #7e22ce;">₹${pkg.packagePrice.toFixed(2)}</td>
@@ -1538,7 +1540,7 @@ export function generateAppointmentA4Html(
       <div style="border-top: 1px solid #cbd5e1; padding-top: 14px; display: flex; justify-content: space-between; font-size: 10px; color: #64748b;">
         <div>
           <span>1. Computer generated appointment scheduling record.</span><br />
-          <span>2. Live tracking & diagnostic reports download: <strong>${settings.website || 'http://10.251.9.231:5173/reports'}</strong></span>
+          <span>2. Live tracking & diagnostic reports download: <strong>${escapeHtml(settings.website || 'http://10.251.9.231:5173/reports')}</strong></span>
         </div>
         <div style="text-align: right;">
           <div style="height: 35px;"></div>
@@ -1568,11 +1570,11 @@ export function generateAppointmentThermal88mmHtml(
   return `
     <div style="width: 76mm; margin: 0 auto; padding: 4px; font-family: 'Courier New', Courier, monospace; font-size: 11px; line-height: 1.3; color: #000;">
       <div class="thermal-title" style="font-size: 14px; font-weight: 900; text-align: center; text-transform: uppercase;">
-        ${settings.labName}
+        ${escapeHtml(settings.labName)}
       </div>
       <div class="thermal-subtitle" style="font-size: 10px; text-align: center; margin-bottom: 4px;">
-        ${settings.tagline}<br />
-        Ph: ${settings.phone} | GST: ${settings.gstin}
+        ${escapeHtml(settings.tagline)}<br />
+        Ph: ${escapeHtml(settings.phone)} | GST: ${escapeHtml(settings.gstin)}
       </div>
 
       <div class="thermal-divider" style="border-top: 1px dashed #000; margin: 4px 0;"></div>
@@ -1583,7 +1585,7 @@ export function generateAppointmentThermal88mmHtml(
 
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>APT ID:</span>
-        <span style="font-weight: bold;">${appointment.id}</span>
+        <span style="font-weight: bold;">${escapeHtml(appointment.id)}</span>
       </div>
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>TYPE:</span>
@@ -1591,29 +1593,29 @@ export function generateAppointmentThermal88mmHtml(
       </div>
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>DATE:</span>
-        <span style="font-weight: bold;">${appointment.date}</span>
+        <span style="font-weight: bold;">${escapeHtml(appointment.date)}</span>
       </div>
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>TIME:</span>
-        <span>${appointment.time}</span>
+        <span>${escapeHtml(appointment.time)}</span>
       </div>
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>PATIENT:</span>
-        <span style="font-weight: bold;">${appointment.patientName.toUpperCase()}</span>
+        <span style="font-weight: bold;">${escapeHtml(appointment.patientName.toUpperCase())}</span>
       </div>
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>MOBILE:</span>
-        <span>+91 ${appointment.mobile}</span>
+        <span>+91 ${escapeHtml(appointment.mobile)}</span>
       </div>
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>STATUS:</span>
-        <span style="font-weight: bold;">${appointment.status}</span>
+        <span style="font-weight: bold;">${escapeHtml(appointment.status)}</span>
       </div>
 
       ${isHome && appointment.collectionAddress ? `
         <div class="thermal-divider" style="border-top: 1px dashed #000; margin: 4px 0;"></div>
         <div style="font-size: 10px;">
-          <strong>ADDRESS:</strong> ${appointment.collectionAddress}
+          <strong>ADDRESS:</strong> ${escapeHtml(appointment.collectionAddress)}
         </div>
       ` : ''}
 
@@ -1622,13 +1624,13 @@ export function generateAppointmentThermal88mmHtml(
         <div style="font-weight: bold; margin-bottom: 2px;">TESTS & PACKAGES:</div>
         ${appointmentTests.map(t => `
           <div style="display: flex; justify-content: space-between; font-size: 10px;">
-            <span>${t.name}</span>
+            <span>${escapeHtml(t.name)}</span>
             <span>Rs. ${t.price}</span>
           </div>
         `).join('')}
         ${appointmentPackages.map(pkg => `
           <div style="display: flex; justify-content: space-between; font-size: 10px;">
-            <span>${pkg.name}</span>
+            <span>${escapeHtml(pkg.name)}</span>
             <span>Rs. ${pkg.packagePrice}</span>
           </div>
         `).join('')}
@@ -1644,7 +1646,7 @@ export function generateAppointmentThermal88mmHtml(
       ${appointment.notes ? `
         <div class="thermal-divider" style="border-top: 1px dashed #000; margin: 4px 0;"></div>
         <div style="font-size: 9px; font-style: italic;">
-          * Notes: ${appointment.notes}
+          * Notes: ${escapeHtml(appointment.notes)}
         </div>
       ` : ''}
 
@@ -1652,7 +1654,7 @@ export function generateAppointmentThermal88mmHtml(
 
       <div style="text-align: center; font-size: 9px; margin-top: 4px;">
         Track & Download Reports Online:<br />
-        <strong>${settings.website || 'http://10.251.9.231:5173/reports'}</strong><br />
+        <strong>${escapeHtml(settings.website || 'http://10.251.9.231:5173/reports')}</strong><br />
         *** Thank You ***
       </div>
     </div>
@@ -1684,16 +1686,16 @@ export function generatePackageA4Html(
       <!-- Header -->
       <div style="display: flex; justify-content: space-between; border-bottom: 2px solid #0d9488; padding-bottom: 14px; margin-bottom: 18px;">
         <div>
-          <h1 style="margin: 0; font-size: 24px; font-weight: 900; color: #0f172a;">${settings.labName}</h1>
-          <p style="margin: 3px 0; font-size: 11px; color: #0d9488; font-weight: 700;">${settings.tagline}</p>
-          <p style="margin: 2px 0; font-size: 11px; color: #64748b;">${settings.address}, ${settings.cityState}</p>
-          <p style="margin: 2px 0; font-size: 11px; color: #64748b; font-family: monospace;">Ph: ${settings.phone} | GSTIN: ${settings.gstin}</p>
+          <h1 style="margin: 0; font-size: 24px; font-weight: 900; color: #0f172a;">${escapeHtml(settings.labName)}</h1>
+          <p style="margin: 3px 0; font-size: 11px; color: #0d9488; font-weight: 700;">${escapeHtml(settings.tagline)}</p>
+          <p style="margin: 2px 0; font-size: 11px; color: #64748b;">${escapeHtml(settings.address)}, ${escapeHtml(settings.cityState)}</p>
+          <p style="margin: 2px 0; font-size: 11px; color: #64748b; font-family: monospace;">Ph: ${escapeHtml(settings.phone)} | GSTIN: ${escapeHtml(settings.gstin)}</p>
         </div>
         <div style="text-align: right;">
           <div style="background: #0d9488; color: #ffffff; padding: 6px 14px; font-weight: 800; font-size: 12px; border-radius: 6px; display: inline-block; text-transform: uppercase;">
             HEALTH CHECKUP PACKAGE
           </div>
-          <p style="margin: 6px 0 0; font-size: 15px; font-weight: 800; font-family: monospace; color: #0f172a;">${pkg.code}</p>
+          <p style="margin: 6px 0 0; font-size: 15px; font-weight: 800; font-family: monospace; color: #0f172a;">${escapeHtml(pkg.code)}</p>
           <p style="margin: 2px 0; font-size: 11px; color: #64748b;">Status: <strong style="color: ${pkg.active ? '#16a34a' : '#dc2626'};">${pkg.active ? 'ACTIVE & AVAILABLE' : 'CURRENTLY PAUSED'}</strong></p>
         </div>
       </div>
@@ -1703,11 +1705,11 @@ export function generatePackageA4Html(
         <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;">
           <div>
             <span style="font-size: 10px; font-weight: 800; color: #0d9488; text-transform: uppercase; letter-spacing: 0.5px;">PREVENTIVE HEALTH PROFILE</span>
-            <h2 style="margin: 3px 0 6px; font-size: 20px; font-weight: 900; color: #0f172a;">${pkg.name}</h2>
-            <p style="margin: 0; font-size: 12px; color: #475569; line-height: 1.5;">${pkg.description}</p>
+            <h2 style="margin: 3px 0 6px; font-size: 20px; font-weight: 900; color: #0f172a;">${escapeHtml(pkg.name)}</h2>
+            <p style="margin: 0; font-size: 12px; color: #475569; line-height: 1.5;">${escapeHtml(pkg.description)}</p>
             ${pkg.idealFor ? `
               <div style="margin-top: 8px; font-size: 11px; color: #0d9488; font-weight: 600;">
-                ✓ Recommended For: <strong>${pkg.idealFor}</strong>
+                ✓ Recommended For: <strong>${escapeHtml(pkg.idealFor)}</strong>
               </div>
             ` : ''}
           </div>
@@ -1715,7 +1717,7 @@ export function generatePackageA4Html(
             <div style="font-size: 11px; text-decoration: line-through; color: #94a3b8; font-family: monospace;">₹${effectiveActualSum.toFixed(2)}</div>
             <div style="font-size: 24px; font-weight: 900; color: #0d9488; font-family: monospace;">₹${pkg.packagePrice.toFixed(2)}</div>
             <span style="background: #dcfce7; color: #15803d; font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 4px; display: inline-block;">
-              SAVE ${discountPercent}% (₹${savingsAmount.toFixed(2)})
+              SAVE ${escapeHtml(discountPercent)}% (₹${savingsAmount.toFixed(2)})
             </span>
           </div>
         </div>
@@ -1740,9 +1742,9 @@ export function generatePackageA4Html(
             ${packageTests.map((t, idx) => `
               <tr style="border-bottom: 1px solid #e2e8f0;">
                 <td style="padding: 8px 10px; color: #64748b; font-family: monospace;">${idx + 1}</td>
-                <td style="padding: 8px 10px; font-weight: 600; color: #0f172a;">${t.name} <span style="font-size: 10px; color: #64748b;">(${t.code})</span></td>
-                <td style="padding: 8px 10px; color: #475569;">${t.category}</td>
-                <td style="padding: 8px 10px; color: #475569;">${t.sampleType || 'Blood'}</td>
+                <td style="padding: 8px 10px; font-weight: 600; color: #0f172a;">${escapeHtml(t.name)} <span style="font-size: 10px; color: #64748b;">(${escapeHtml(t.code)})</span></td>
+                <td style="padding: 8px 10px; color: #475569;">${escapeHtml(t.category)}</td>
+                <td style="padding: 8px 10px; color: #475569;">${escapeHtml(t.sampleType || 'Blood')}</td>
                 <td style="padding: 8px 10px; text-align: right; font-family: monospace; font-weight: 600; color: #475569;">₹${t.price.toFixed(2)}</td>
               </tr>
             `).join('')}
@@ -1768,7 +1770,7 @@ export function generatePackageA4Html(
       <div style="border-top: 1px solid #cbd5e1; padding-top: 14px; display: flex; justify-content: space-between; font-size: 10px; color: #64748b;">
         <div>
           <span>1. Official NABL accredited preventive health package catalog quotation.</span><br />
-          <span>2. Book online or download verified reports: <strong>${settings.website || 'http://10.251.9.231:5173/reports'}</strong></span>
+          <span>2. Book online or download verified reports: <strong>${escapeHtml(settings.website || 'http://10.251.9.231:5173/reports')}</strong></span>
         </div>
         <div style="text-align: right;">
           <div style="height: 35px;"></div>
@@ -1799,11 +1801,11 @@ export function generatePackageThermal88mmHtml(
   return `
     <div style="width: 76mm; margin: 0 auto; padding: 4px; font-family: 'Courier New', Courier, monospace; font-size: 11px; line-height: 1.3; color: #000;">
       <div class="thermal-title" style="font-size: 14px; font-weight: 900; text-align: center; text-transform: uppercase;">
-        ${settings.labName}
+        ${escapeHtml(settings.labName)}
       </div>
       <div class="thermal-subtitle" style="font-size: 10px; text-align: center; margin-bottom: 4px;">
-        ${settings.tagline}<br />
-        Ph: ${settings.phone} | GST: ${settings.gstin}
+        ${escapeHtml(settings.tagline)}<br />
+        Ph: ${escapeHtml(settings.phone)} | GST: ${escapeHtml(settings.gstin)}
       </div>
 
       <div class="thermal-divider" style="border-top: 1px dashed #000; margin: 4px 0;"></div>
@@ -1814,11 +1816,11 @@ export function generatePackageThermal88mmHtml(
 
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>CODE:</span>
-        <span style="font-weight: bold;">${pkg.code}</span>
+        <span style="font-weight: bold;">${escapeHtml(pkg.code)}</span>
       </div>
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>PACKAGE:</span>
-        <span style="font-weight: bold;">${pkg.name.toUpperCase()}</span>
+        <span style="font-weight: bold;">${escapeHtml(pkg.name.toUpperCase())}</span>
       </div>
       <div class="thermal-row" style="display: flex; justify-content: space-between;">
         <span>STATUS:</span>
@@ -1830,7 +1832,7 @@ export function generatePackageThermal88mmHtml(
       <div style="font-weight: bold; margin-bottom: 2px;">INCLUDED TESTS (${packageTests.length}):</div>
       ${packageTests.map(t => `
         <div style="display: flex; justify-content: space-between; font-size: 10px;">
-          <span>${t.name}</span>
+          <span>${escapeHtml(t.name)}</span>
           <span>Rs. ${t.price}</span>
         </div>
       `).join('')}
@@ -1847,14 +1849,14 @@ export function generatePackageThermal88mmHtml(
       </div>
       <div class="thermal-row" style="display: flex; justify-content: space-between; font-weight: bold;">
         <span>TOTAL SAVINGS:</span>
-        <span>Rs. ${savingsAmount.toFixed(2)} (${discountPercent}%)</span>
+        <span>Rs. ${savingsAmount.toFixed(2)} (${escapeHtml(discountPercent)}%)</span>
       </div>
 
       <div class="thermal-divider" style="border-top: 1px dashed #000; margin: 4px 0;"></div>
 
       <div style="text-align: center; font-size: 9px; margin-top: 4px;">
         Book or Download Reports Online:<br />
-        <strong>${settings.website || 'http://10.251.9.231:5173/reports'}</strong><br />
+        <strong>${escapeHtml(settings.website || 'http://10.251.9.231:5173/reports')}</strong><br />
         *** Thank You ***
       </div>
     </div>
@@ -1902,19 +1904,19 @@ export function generateSampleAccessionA4Html(
       <div style="background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%); color: #ffffff; padding: 18px 24px; border-radius: 12px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center;">
         <div>
           <div style="font-size: 20px; font-weight: 800; letter-spacing: -0.5px; margin-bottom: 2px;">
-            ${settings.labName}
+            ${escapeHtml(settings.labName)}
           </div>
           <div style="font-size: 11px; opacity: 0.95; line-height: 1.4;">
-            ${settings.tagline} • NABL Accr. No: <strong>${settings.nablAccreditationNumber || 'MC-5421'}</strong>
+            ${escapeHtml(settings.tagline)} • NABL Accr. No: <strong>${escapeHtml(settings.nablAccreditationNumber || 'MC-5421')}</strong>
           </div>
           <div style="font-size: 10px; opacity: 0.85; margin-top: 3px;">
-            ${settings.address}, ${settings.cityState} • Phone: ${settings.phone}
+            ${escapeHtml(settings.address)}, ${escapeHtml(settings.cityState)} • Phone: ${escapeHtml(settings.phone)}
           </div>
         </div>
         <div style="text-align: right; background: rgba(255, 255, 255, 0.15); padding: 8px 14px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.25);">
           <div style="font-size: 9px; text-transform: uppercase; letter-spacing: 0.5px; opacity: 0.9;">SPECIMEN ACCESSION SLIP</div>
-          <div style="font-size: 15px; font-weight: 800; font-family: monospace;">${sample.barcode}</div>
-          <div style="font-size: 9px; opacity: 0.9;">STATUS: <strong>${sample.status}</strong></div>
+          <div style="font-size: 15px; font-weight: 800; font-family: monospace;">${escapeHtml(sample.barcode)}</div>
+          <div style="font-size: 9px; opacity: 0.9;">STATUS: <strong>${escapeHtml(sample.status)}</strong></div>
         </div>
       </div>
 
@@ -1923,16 +1925,16 @@ export function generateSampleAccessionA4Html(
         <div>
           <div style="font-size: 10px; font-weight: 700; color: #64748b; text-transform: uppercase; margin-bottom: 4px;">SAMPLE BARCODE & TRACKING ID</div>
           <div style="font-family: monospace; font-size: 22px; font-weight: 900; color: #0f172a; letter-spacing: 2px; padding: 2px 6px; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px; display: inline-block;">
-            *${sample.barcode}*
+            *${escapeHtml(sample.barcode)}*
           </div>
           <div style="font-size: 11px; color: #475569; font-weight: 600; margin-top: 4px;">
-            Specimen ID: <span style="font-family: monospace; color: #0284c7;">${sample.id}</span> • Booking Ref: <span style="font-family: monospace;">${sample.bookingId}</span>
+            Specimen ID: <span style="font-family: monospace; color: #0284c7;">${escapeHtml(sample.id)}</span> • Booking Ref: <span style="font-family: monospace;">${escapeHtml(sample.bookingId)}</span>
           </div>
         </div>
         <div style="text-align: right;">
           <div style="font-size: 10px; color: #64748b; font-weight: 700; text-transform: uppercase;">COLLECTION DATE & TIME</div>
-          <div style="font-size: 14px; font-weight: 800; color: #0f172a;">${collectionDateStr}</div>
-          <div style="font-size: 12px; font-weight: 600; color: #0284c7; font-family: monospace;">${collectionTimeStr}</div>
+          <div style="font-size: 14px; font-weight: 800; color: #0f172a;">${escapeHtml(collectionDateStr)}</div>
+          <div style="font-size: 12px; font-weight: 600; color: #0284c7; font-family: monospace;">${escapeHtml(collectionTimeStr)}</div>
         </div>
       </div>
 
@@ -1944,23 +1946,23 @@ export function generateSampleAccessionA4Html(
         <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; font-size: 11px;">
           <div>
             <span style="color: #64748b; font-size: 10px; display: block; font-weight: 600;">PATIENT FULL NAME</span>
-            <strong style="color: #0f172a; font-size: 13px;">${sample.patientName}</strong>
-            ${patient?.parentOrSpouseName ? `<div style="font-size: 10px; color: #0284c7;">Rel: ${patient.parentOrSpouseName}</div>` : ''}
+            <strong style="color: #0f172a; font-size: 13px;">${escapeHtml(sample.patientName)}</strong>
+            ${patient?.parentOrSpouseName ? `<div style="font-size: 10px; color: #0284c7;">Rel: ${escapeHtml(patient.parentOrSpouseName)}</div>` : ''}
           </div>
           <div>
             <span style="color: #64748b; font-size: 10px; display: block; font-weight: 600;">PATIENT REF / ID</span>
-            <strong style="color: #0369a1; font-family: monospace; font-size: 12px; display: block;">${sample.patientRef}</strong>
-            <span style="color: #94a3b8; font-family: monospace; font-size: 10px;">${sample.patientId}</span>
+            <strong style="color: #0369a1; font-family: monospace; font-size: 12px; display: block;">${escapeHtml(sample.patientRef)}</strong>
+            <span style="color: #94a3b8; font-family: monospace; font-size: 10px;">${escapeHtml(sample.patientId)}</span>
           </div>
           <div>
             <span style="color: #64748b; font-size: 10px; display: block; font-weight: 600;">AGE & GENDER</span>
-            <span style="color: #0f172a; font-weight: 600;">${patient?.age ? `${patient.age} Yrs / ${patient.gender}` : 'Adult'}</span>
-            ${patient?.bloodGroup ? `<div style="font-size: 10px; color: #475569;">Blood: ${patient.bloodGroup}</div>` : ''}
+            <span style="color: #0f172a; font-weight: 600;">${patient?.age ? `${escapeHtml(patient.age)} Yrs / ${escapeHtml(patient.gender)}` : 'Adult'}</span>
+            ${patient?.bloodGroup ? `<div style="font-size: 10px; color: #475569;">Blood: ${escapeHtml(patient.bloodGroup)}</div>` : ''}
           </div>
           <div>
             <span style="color: #64748b; font-size: 10px; display: block; font-weight: 600;">CONTACT NUMBER</span>
-            <span style="color: #0f172a; font-family: monospace; font-weight: 600;">+91 ${patient?.mobile || 'N/A'}</span>
-            <div style="font-size: 10px; color: #64748b;">${patient?.city || 'Mumbai'}</div>
+            <span style="color: #0f172a; font-family: monospace; font-weight: 600;">+91 ${escapeHtml(patient?.mobile || 'N/A')}</span>
+            <div style="font-size: 10px; color: #64748b;">${escapeHtml(patient?.city || 'Mumbai')}</div>
           </div>
         </div>
       </div>
@@ -1973,19 +1975,19 @@ export function generateSampleAccessionA4Html(
         <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; font-size: 11px;">
           <div>
             <span style="color: #64748b; font-size: 10px; display: block; font-weight: 600;">SPECIMEN TYPE</span>
-            <strong style="color: #0f172a;">${sample.sampleType}</strong>
+            <strong style="color: #0f172a;">${escapeHtml(sample.sampleType)}</strong>
           </div>
           <div>
             <span style="color: #64748b; font-size: 10px; display: block; font-weight: 600;">VACUTAINER CONTAINER</span>
-            <strong style="color: #0284c7; font-family: monospace;">${sample.containerType}</strong>
+            <strong style="color: #0284c7; font-family: monospace;">${escapeHtml(sample.containerType)}</strong>
           </div>
           <div>
             <span style="color: #64748b; font-size: 10px; display: block; font-weight: 600;">PHLEBOTOMY LOCATION</span>
-            <span style="color: #0f172a; font-weight: 600;">${sample.location}</span>
+            <span style="color: #0f172a; font-weight: 600;">${escapeHtml(sample.location)}</span>
           </div>
           <div>
             <span style="color: #64748b; font-size: 10px; display: block; font-weight: 600;">COLLECTED BY</span>
-            <span style="color: #0f172a; font-weight: 600;">${sample.collectedBy || 'Staff Phlebotomist'}</span>
+            <span style="color: #0f172a; font-weight: 600;">${escapeHtml(sample.collectedBy || 'Staff Phlebotomist')}</span>
           </div>
         </div>
       </div>
@@ -2008,11 +2010,11 @@ export function generateSampleAccessionA4Html(
             ${sample.testNames.map((testName: string, idx: number) => `
               <tr style="border-bottom: 1px solid #f1f5f9;">
                 <td style="padding: 8px 16px; color: #64748b; font-weight: bold;">${idx + 1}</td>
-                <td style="padding: 8px 16px; font-weight: 700; color: #0f172a;">${testName}</td>
-                <td style="padding: 8px 16px; color: #0369a1; font-family: monospace; font-size: 10px;">${sample.containerType}</td>
+                <td style="padding: 8px 16px; font-weight: 700; color: #0f172a;">${escapeHtml(testName)}</td>
+                <td style="padding: 8px 16px; color: #0369a1; font-family: monospace; font-size: 10px;">${escapeHtml(sample.containerType)}</td>
                 <td style="padding: 8px 16px; text-align: right;">
                   <span style="background: #ecfdf5; color: #047857; padding: 2px 8px; border-radius: 4px; font-size: 10px; font-weight: 700; border: 1px solid #a7f3d0;">
-                    ${sample.status}
+                    ${escapeHtml(sample.status)}
                   </span>
                 </td>
               </tr>
@@ -2033,7 +2035,7 @@ export function generateSampleAccessionA4Html(
       <!-- Signatures & Authority Section -->
       <div style="display: flex; justify-content: space-between; align-items: flex-end; padding-top: 18px; border-top: 1px solid #e2e8f0; font-size: 11px;">
         <div style="text-align: center;">
-          <div style="font-weight: 700; color: #0f172a;">${sample.collectedBy || 'Sunita Verma'}</div>
+          <div style="font-weight: 700; color: #0f172a;">${escapeHtml(sample.collectedBy || 'Sunita Verma')}</div>
           <div style="font-size: 10px; color: #64748b;">Phlebotomist / Specimen Collector</div>
         </div>
         <div style="text-align: center;">
@@ -2049,7 +2051,7 @@ export function generateSampleAccessionA4Html(
       <!-- Colored Footer Banner -->
       <div style="margin-top: 24px; padding: 12px 18px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; text-align: center; font-size: 9px; color: #64748b;">
         This accession slip verifies biological specimen receipt in compliance with NABL ISO 15189 pre-analytical quality guidelines.<br />
-        <strong>${settings.labName}</strong> • ${settings.website} • Emergency Lab Helpdesk: ${settings.phone}
+        <strong>${escapeHtml(settings.labName)}</strong> • ${escapeHtml(settings.website)} • Emergency Lab Helpdesk: ${escapeHtml(settings.phone)}
       </div>
 
     </div>

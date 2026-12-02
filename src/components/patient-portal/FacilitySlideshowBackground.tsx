@@ -24,9 +24,9 @@ export const FacilitySlideshowBackground: React.FC<Props> = ({ children }) => {
   const [modalIndex, setModalIndex] = useState(0);
 
   const SLIDE_DURATION = 5000; // 5 seconds view per slide
-  const timerRef = useRef<any>(null);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // Auto-switch slide every 5 seconds
+  // Auto-switch slide every 5 seconds without tearing down interval on every slide transition
   useEffect(() => {
     if (!isPlaying) {
       if (timerRef.current) clearInterval(timerRef.current);
@@ -40,7 +40,7 @@ export const FacilitySlideshowBackground: React.FC<Props> = ({ children }) => {
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
     };
-  }, [isPlaying, currentIndex]);
+  }, [isPlaying]);
 
   const handleNext = () => {
     setCurrentIndex((prev) => (prev + 1) % FACILITY_SLIDES.length);
@@ -55,23 +55,28 @@ export const FacilitySlideshowBackground: React.FC<Props> = ({ children }) => {
   return (
     <div className="relative overflow-hidden bg-slate-950 text-white min-h-[620px] flex flex-col justify-between">
       
-      {/* BACKGROUND IMAGES (CROSS-FADE 5 SECONDS) */}
+      {/* BACKGROUND IMAGES (CROSS-FADE 5 SECONDS — renders only active & adjacent slides for smooth 60fps scrolling) */}
       <div className="absolute inset-0 z-0 pointer-events-none select-none overflow-hidden">
         {FACILITY_SLIDES.map((slide, idx) => {
           const isActive = idx === currentIndex;
+          const total = FACILITY_SLIDES.length;
+          const prevIdx = (currentIndex - 1 + total) % total;
+          const nextIdx = (currentIndex + 1) % total;
+          if (!isActive && idx !== prevIdx && idx !== nextIdx) {
+            return null;
+          }
           return (
             <div
               key={slide.id}
-              className={`absolute inset-0 transition-opacity duration-1000 ease-in-out ${
+              className={`absolute inset-0 transition-opacity duration-700 ease-in-out ${
                 isActive ? 'opacity-100' : 'opacity-0'
               }`}
             >
               <img
                 src={slide.image}
                 alt={slide.title}
-                className={`w-full h-full object-cover object-center transform transition-transform duration-7000 ease-out ${
-                  isActive ? 'scale-105' : 'scale-100'
-                }`}
+                className="w-full h-full object-cover object-center"
+                decoding="async"
                 loading={idx === 0 ? 'eager' : 'lazy'}
               />
             </div>

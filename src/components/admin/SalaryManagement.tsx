@@ -4,6 +4,7 @@ import { StaffMember, PaymentMethod, BulkSalaryDisbursementVoucher, BulkSalaryDi
 import { DEFAULT_STAFF_SIGNATURES } from '../../data/mockData';
 import { copyToClipboard } from '../../utils/clipboardUtils';
 import { printIsolatedContent } from '../../utils/printUtils';
+import { escapeHtml, sanitizeUrl } from '../../utils/security';
 import { 
   DollarSign, 
   Search, 
@@ -649,14 +650,14 @@ export const SalaryManagement: React.FC = () => {
         <!-- Top Laboratory Header -->
         <div style="display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2.5px solid #059669; padding-bottom: 10px; margin-bottom: 12px;">
           <div>
-            <h1 style="margin: 0; font-size: 22px; font-weight: 800; color: #065f46;">${settings.labName}</h1>
-            <p style="margin: 2px 0; font-size: 11px; color: #475569;">${settings.tagline} • Ph: ${settings.phone} • NABL: ${settings.nablAccreditationNumber} • GSTIN: ${settings.gstin}</p>
-            <p style="margin: 1px 0; font-size: 10px; color: #64748b;">${settings.address}, ${settings.cityState}</p>
+            <h1 style="margin: 0; font-size: 22px; font-weight: 800; color: #065f46;">${escapeHtml(settings.labName)}</h1>
+            <p style="margin: 2px 0; font-size: 11px; color: #475569;">${escapeHtml(settings.tagline)} • Ph: ${escapeHtml(settings.phone)} • NABL: ${escapeHtml(settings.nablAccreditationNumber)} • GSTIN: ${escapeHtml(settings.gstin)}</p>
+            <p style="margin: 1px 0; font-size: 10px; color: #64748b;">${escapeHtml(settings.address)}, ${escapeHtml(settings.cityState)}</p>
           </div>
           <div style="text-align: right;">
             <div style="font-size: 13px; font-weight: 900; color: #065f46; text-transform: uppercase; letter-spacing: 0.5px;">BULK SALARY DISBURSEMENT CONFIRMATION</div>
             <div style="font-size: 10px; color: #047857; margin-top: 2px; font-weight: 700;">Official Bank Payment Voucher &amp; Remittance Certificate • Landscape A4</div>
-            <div style="font-size: 9px; color: #64748b; margin-top: 1px;">Executed: ${data.disbursementDate} • Cycle: ${data.payrollMonth}</div>
+            <div style="font-size: 9px; color: #64748b; margin-top: 1px;">Executed: ${escapeHtml(data.disbursementDate)} • Cycle: ${escapeHtml(data.payrollMonth)}</div>
           </div>
         </div>
 
@@ -667,10 +668,10 @@ export const SalaryManagement: React.FC = () => {
               MASTER TRANSACTION REFERENCE / UTR / VOUCHER NO.
             </div>
             <div style="font-size: 20px; font-weight: 900; font-family: monospace; color: #064e3b; letter-spacing: 0.8px; margin-top: 2px;">
-              ${data.masterReference}
+              ${escapeHtml(data.masterReference)}
             </div>
             <div style="font-size: 10px; color: #047857; margin-top: 3px; font-weight: 600;">
-              Settlement Mode: <strong>${data.paymentMethod}</strong> • Settlement Status: <span style="background: #10b981; color: #ffffff; padding: 1px 6px; border-radius: 4px; font-weight: 800; font-size: 9px;">TRANSACTION SETTLED</span>
+              Settlement Mode: <strong>${escapeHtml(data.paymentMethod)}</strong> • Settlement Status: <span style="background: #10b981; color: #ffffff; padding: 1px 6px; border-radius: 4px; font-weight: 800; font-size: 9px;">TRANSACTION SETTLED</span>
             </div>
           </div>
           <div style="display: flex; gap: 24px; text-align: right;">
@@ -715,33 +716,33 @@ export const SalaryManagement: React.FC = () => {
                 
                 <!-- Staff / Admin Photo -->
                 <td style="padding: 5px 3px; border: 1px solid #e2e8f0; text-align: center; vertical-align: middle;">
-                  ${rec.photoUrl ? `
-                    <img src="${rec.photoUrl}" alt="${rec.name}" style="width: 32px; height: 32px; border-radius: 50%; object-fit: cover; display: inline-block; border: 1.5px solid #059669;" />
+                  ${sanitizeUrl(rec.photoUrl) ? `
+                    <img src="${sanitizeUrl(rec.photoUrl)}" alt="${escapeHtml(rec.name)}" style="width: 32px; height: 32px; border-radius: 50%; object-fit: cover; display: inline-block; border: 1.5px solid #059669;" />
                   ` : `
                     <div style="width: 32px; height: 32px; border-radius: 50%; background: linear-gradient(135deg, #059669, #0d9488); color: #ffffff; font-weight: 800; font-size: 13px; display: inline-flex; align-items: center; justify-content: center; line-height: 32px; margin: 0 auto; text-align: center;">
-                      ${rec.name.charAt(0)}
+                      ${escapeHtml(rec.name.charAt(0))}
                     </div>
                   `}
                 </td>
 
                 <td style="padding: 6px 5px; border: 1px solid #e2e8f0; text-align: center; font-weight: bold; font-family: monospace; color: #065f46; vertical-align: middle;">
-                  ${rec.employeeId}
+                  ${escapeHtml(rec.employeeId)}
                 </td>
 
                 <td style="padding: 6px 6px; border: 1px solid #e2e8f0; vertical-align: middle;">
-                  <div style="font-weight: 800; color: #0f172a;">${rec.name}</div>
-                  <div style="font-size: 8px; color: #64748b;">Parent: ${rec.parentsName || 'N/A'}</div>
+                  <div style="font-weight: 800; color: #0f172a;">${escapeHtml(rec.name)}</div>
+                  <div style="font-size: 8px; color: #64748b;">Parent: ${escapeHtml(rec.parentsName || 'N/A')}</div>
                 </td>
 
                 <td style="padding: 6px 6px; border: 1px solid #e2e8f0; vertical-align: middle;">
-                  <div style="font-weight: 700; color: #334155;">${rec.designation}</div>
-                  <div style="font-size: 8px; color: #059669; font-weight: 600;">${rec.department}</div>
+                  <div style="font-weight: 700; color: #334155;">${escapeHtml(rec.designation)}</div>
+                  <div style="font-size: 8px; color: #059669; font-weight: 600;">${escapeHtml(rec.department)}</div>
                 </td>
 
                 <td style="padding: 6px 6px; border: 1px solid #e2e8f0; vertical-align: middle;">
-                  <div style="font-weight: 700; color: #1e3a8a;">${rec.bankName || 'Bank Not Linked'}</div>
-                  <div style="font-family: monospace; font-size: 8.5px; color: #0f172a;">A/C: ${rec.bankAccountNumber || 'N/A'}</div>
-                  <div style="font-family: monospace; font-size: 8px; color: #0284c7; font-weight: bold;">IFSC: ${rec.bankIfsc || 'N/A'}</div>
+                  <div style="font-weight: 700; color: #1e3a8a;">${escapeHtml(rec.bankName || 'Bank Not Linked')}</div>
+                  <div style="font-family: monospace; font-size: 8.5px; color: #0f172a;">A/C: ${escapeHtml(rec.bankAccountNumber || 'N/A')}</div>
+                  <div style="font-family: monospace; font-size: 8px; color: #0284c7; font-weight: bold;">IFSC: ${escapeHtml(rec.bankIfsc || 'N/A')}</div>
                 </td>
 
                 <td style="padding: 6px 6px; border: 1px solid #e2e8f0; text-align: right; font-weight: 700; font-family: monospace; color: #1e3a8a; vertical-align: middle;">
@@ -760,7 +761,7 @@ export const SalaryManagement: React.FC = () => {
                 </td>
 
                 <td style="padding: 6px 6px; border: 1px solid #e2e8f0; text-align: center; font-family: monospace; font-size: 8px; color: #475569; font-weight: bold; vertical-align: middle;">
-                  ${rec.subVoucher}
+                  ${escapeHtml(rec.subVoucher)}
                 </td>
 
               </tr>
@@ -797,11 +798,11 @@ export const SalaryManagement: React.FC = () => {
           </div>
           <div style="display: flex; gap: 40px; text-align: center;">
             <div>
-              ${accountantSig ? `<img src="${accountantSig}" style="height: 36px; max-width: 140px; object-fit: contain; margin-bottom: 2px;" /><br/>` : '<div style="height: 28px;"></div>'}
+              ${sanitizeUrl(accountantSig) ? `<img src="${sanitizeUrl(accountantSig)}" style="height: 36px; max-width: 140px; object-fit: contain; margin-bottom: 2px;" /><br/>` : '<div style="height: 28px;"></div>'}
               <div style="border-top: 1px solid #475569; width: 140px; font-size: 9px; font-weight: bold; color: #334155; padding-top: 3px;">Accounts &amp; Treasury Officer</div>
             </div>
             <div>
-              ${superAdminSig ? `<img src="${superAdminSig}" style="height: 36px; max-width: 140px; object-fit: contain; margin-bottom: 2px;" /><br/>` : '<div style="height: 28px;"></div>'}
+              ${sanitizeUrl(superAdminSig) ? `<img src="${sanitizeUrl(superAdminSig)}" style="height: 36px; max-width: 140px; object-fit: contain; margin-bottom: 2px;" /><br/>` : '<div style="height: 28px;"></div>'}
               <div style="border-top: 1px solid #475569; width: 140px; font-size: 9px; font-weight: bold; color: #334155; padding-top: 3px;">Managing Director / Super Admin</div>
             </div>
           </div>
@@ -906,9 +907,9 @@ export const SalaryManagement: React.FC = () => {
         <!-- Header -->
         <div style="display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2.5px solid #2563eb; padding-bottom: 10px; margin-bottom: 12px;">
           <div>
-            <h1 style="margin: 0; font-size: 22px; font-weight: 800; color: #1e3a8a;">${settings.labName}</h1>
-            <p style="margin: 2px 0; font-size: 11px; color: #475569;">${settings.tagline} • Ph: ${settings.phone} • NABL: ${settings.nablAccreditationNumber}</p>
-            <p style="margin: 1px 0; font-size: 10px; color: #64748b;">${settings.address}, ${settings.cityState}</p>
+            <h1 style="margin: 0; font-size: 22px; font-weight: 800; color: #1e3a8a;">${escapeHtml(settings.labName)}</h1>
+            <p style="margin: 2px 0; font-size: 11px; color: #475569;">${escapeHtml(settings.tagline)} • Ph: ${escapeHtml(settings.phone)} • NABL: ${escapeHtml(settings.nablAccreditationNumber)}</p>
+            <p style="margin: 1px 0; font-size: 10px; color: #64748b;">${escapeHtml(settings.address)}, ${escapeHtml(settings.cityState)}</p>
           </div>
           <div style="text-align: right;">
             <div style="font-size: 14px; font-weight: 800; color: #1e40af; text-transform: uppercase; letter-spacing: 0.5px;">SALARY &amp; PAYROLL MASTER REGISTER</div>
@@ -968,47 +969,47 @@ export const SalaryManagement: React.FC = () => {
                   
                   <!-- Staff / Admin Photo -->
                   <td style="padding: 5px 3px; border: 1px solid #e2e8f0; text-align: center; vertical-align: middle;">
-                    ${m.photoUrl ? `
-                      <img src="${m.photoUrl}" alt="${m.name}" style="width: 32px; height: 32px; border-radius: 50%; object-fit: cover; display: inline-block; border: 1.5px solid #2563eb;" />
+                    ${sanitizeUrl(m.photoUrl) ? `
+                      <img src="${sanitizeUrl(m.photoUrl)}" alt="${escapeHtml(m.name)}" style="width: 32px; height: 32px; border-radius: 50%; object-fit: cover; display: inline-block; border: 1.5px solid #2563eb;" />
                     ` : `
                       <div style="width: 32px; height: 32px; border-radius: 50%; background: linear-gradient(135deg, #1d4ed8, #0d9488); color: #ffffff; font-weight: 800; font-size: 13px; display: inline-flex; align-items: center; justify-content: center; line-height: 32px; margin: 0 auto; text-align: center;">
-                        ${m.name.charAt(0)}
+                        ${escapeHtml(m.name.charAt(0))}
                       </div>
                     `}
                   </td>
 
                   <td style="padding: 6px 5px; border: 1px solid #e2e8f0; text-align: center; font-weight: bold; font-family: monospace; color: #1e40af; vertical-align: middle;">
-                    ${m.employeeId}
+                    ${escapeHtml(m.employeeId)}
                   </td>
 
                   <td style="padding: 6px 6px; border: 1px solid #e2e8f0; vertical-align: middle;">
-                    <div style="font-weight: 800; color: #0f172a;">${m.name}</div>
-                    <div style="font-size: 8px; color: #64748b;">Parent: ${m.parentsName || 'N/A'}</div>
+                    <div style="font-weight: 800; color: #0f172a;">${escapeHtml(m.name)}</div>
+                    <div style="font-size: 8px; color: #64748b;">Parent: ${escapeHtml(m.parentsName || 'N/A')}</div>
                   </td>
 
                   <td style="padding: 6px 6px; border: 1px solid #e2e8f0; vertical-align: middle;">
-                    <div style="font-weight: 700; color: #334155;">${m.designation}</div>
-                    <div style="font-size: 8px; color: #2563eb;">${m.department}</div>
+                    <div style="font-weight: 700; color: #334155;">${escapeHtml(m.designation)}</div>
+                    <div style="font-size: 8px; color: #2563eb;">${escapeHtml(m.department)}</div>
                   </td>
 
                   <td style="padding: 6px 5px; border: 1px solid #e2e8f0; text-align: center; vertical-align: middle;">
-                    <div style="font-weight: 600;">${m.dob || 'N/A'}</div>
-                    <div style="font-size: 8px; color: #64748b;">${m.age ? `${m.age} Yrs` : ''} • ${m.gender || ''}</div>
+                    <div style="font-weight: 600;">${escapeHtml(m.dob || 'N/A')}</div>
+                    <div style="font-size: 8px; color: #64748b;">${m.age ? `${escapeHtml(m.age)} Yrs` : ''} • ${escapeHtml(m.gender || '')}</div>
                   </td>
 
                   <td style="padding: 6px 5px; border: 1px solid #e2e8f0; text-align: center; font-family: monospace; font-weight: 700; color: #475569; vertical-align: middle;">
-                    ${m.nationalId || 'N/A'}
+                    ${escapeHtml(m.nationalId || 'N/A')}
                   </td>
 
                   <td style="padding: 6px 6px; border: 1px solid #e2e8f0; vertical-align: middle;">
-                    <div style="font-family: monospace; font-weight: 700;">+91 ${m.mobile}</div>
-                    <div style="font-size: 8px; color: #64748b;">${m.email}</div>
+                    <div style="font-family: monospace; font-weight: 700;">+91 ${escapeHtml(m.mobile)}</div>
+                    <div style="font-size: 8px; color: #64748b;">${escapeHtml(m.email)}</div>
                   </td>
 
                   <td style="padding: 6px 6px; border: 1px solid #e2e8f0; vertical-align: middle;">
-                    <div style="font-weight: 700; color: #1e3a8a;">${m.bankName || 'Bank Not Linked'}</div>
-                    <div style="font-family: monospace; font-size: 8.5px; color: #0f172a;">A/C: ${m.bankAccountNumber || 'N/A'}</div>
-                    <div style="font-family: monospace; font-size: 8px; color: #0284c7; font-weight: bold;">IFSC: ${m.bankIfsc || 'N/A'}</div>
+                    <div style="font-weight: 700; color: #1e3a8a;">${escapeHtml(m.bankName || 'Bank Not Linked')}</div>
+                    <div style="font-family: monospace; font-size: 8.5px; color: #0f172a;">A/C: ${escapeHtml(m.bankAccountNumber || 'N/A')}</div>
+                    <div style="font-family: monospace; font-size: 8px; color: #0284c7; font-weight: bold;">IFSC: ${escapeHtml(m.bankIfsc || 'N/A')}</div>
                   </td>
 
                   <td style="padding: 6px 6px; border: 1px solid #e2e8f0; text-align: right; font-weight: 700; font-family: monospace; color: #1e3a8a; vertical-align: middle;">
@@ -1058,11 +1059,11 @@ export const SalaryManagement: React.FC = () => {
           </div>
           <div style="display: flex; gap: 40px; text-align: center;">
             <div>
-              ${accountantSig ? `<img src="${accountantSig}" style="height: 36px; max-width: 140px; object-fit: contain; margin-bottom: 2px;" /><br/>` : '<div style="height: 30px;"></div>'}
+              ${sanitizeUrl(accountantSig) ? `<img src="${sanitizeUrl(accountantSig)}" style="height: 36px; max-width: 140px; object-fit: contain; margin-bottom: 2px;" /><br/>` : '<div style="height: 30px;"></div>'}
               <div style="border-top: 1px solid #475569; width: 140px; font-size: 9px; font-weight: bold; color: #334155; padding-top: 3px;">Accounts &amp; Treasury Officer</div>
             </div>
             <div>
-              ${superAdminSig ? `<img src="${superAdminSig}" style="height: 36px; max-width: 140px; object-fit: contain; margin-bottom: 2px;" /><br/>` : '<div style="height: 30px;"></div>'}
+              ${sanitizeUrl(superAdminSig) ? `<img src="${sanitizeUrl(superAdminSig)}" style="height: 36px; max-width: 140px; object-fit: contain; margin-bottom: 2px;" /><br/>` : '<div style="height: 30px;"></div>'}
               <div style="border-top: 1px solid #475569; width: 140px; font-size: 9px; font-weight: bold; color: #334155; padding-top: 3px;">Managing Director / Super Admin</div>
             </div>
           </div>
@@ -1093,42 +1094,42 @@ export const SalaryManagement: React.FC = () => {
         <!-- Header -->
         <div style="display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #2563eb; padding-bottom: 12px; margin-bottom: 16px;">
           <div>
-            <h1 style="margin: 0; font-size: 20px; font-weight: 800; color: #1e3a8a;">${settings.labName}</h1>
-            <p style="margin: 3px 0; font-size: 11px; color: #475569;">${settings.address}, ${settings.cityState} • Ph: ${settings.phone}</p>
-            <p style="margin: 1px 0; font-size: 10px; color: #64748b;">NABL Accreditation: ${settings.nablAccreditationNumber} • GSTIN: ${settings.gstin}</p>
+            <h1 style="margin: 0; font-size: 20px; font-weight: 800; color: #1e3a8a;">${escapeHtml(settings.labName)}</h1>
+            <p style="margin: 3px 0; font-size: 11px; color: #475569;">${escapeHtml(settings.address)}, ${escapeHtml(settings.cityState)} • Ph: ${escapeHtml(settings.phone)}</p>
+            <p style="margin: 1px 0; font-size: 10px; color: #64748b;">NABL Accreditation: ${escapeHtml(settings.nablAccreditationNumber)} • GSTIN: ${escapeHtml(settings.gstin)}</p>
           </div>
           <div style="text-align: right;">
             <div style="background: #eff6ff; color: #1e40af; border: 1px solid #bfdbfe; font-size: 11px; font-weight: 800; padding: 4px 10px; border-radius: 6px; text-transform: uppercase;">
               SALARY PAYSLIP SLIP
             </div>
-            <div style="font-size: 11px; font-weight: 700; color: #334155; margin-top: 4px;">Month: ${selectedMonth}</div>
+            <div style="font-size: 11px; font-weight: 700; color: #334155; margin-top: 4px;">Month: ${escapeHtml(selectedMonth)}</div>
           </div>
         </div>
 
         <!-- Employee Info Grid -->
         <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 16px; margin-bottom: 16px;">
           <div style="display: flex; gap: 14px; align-items: center; margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid #e2e8f0;">
-            ${s.photoUrl ? `
-              <img src="${s.photoUrl}" alt="${s.name}" style="width: 44px; height: 44px; border-radius: 50%; object-fit: cover; border: 1.5px solid #2563eb;" />
+            ${sanitizeUrl(s.photoUrl) ? `
+              <img src="${sanitizeUrl(s.photoUrl)}" alt="${escapeHtml(s.name)}" style="width: 44px; height: 44px; border-radius: 50%; object-fit: cover; border: 1.5px solid #2563eb;" />
             ` : `
-              <div style="width: 44px; height: 44px; border-radius: 50%; background: #2563eb; color: #fff; font-weight: bold; font-size: 16px; display: flex; align-items: center; justify-content: center;">${s.name.charAt(0)}</div>
+              <div style="width: 44px; height: 44px; border-radius: 50%; background: #2563eb; color: #fff; font-weight: bold; font-size: 16px; display: flex; align-items: center; justify-content: center;">${escapeHtml(s.name.charAt(0))}</div>
             `}
             <div>
-              <div style="font-size: 14px; font-weight: 800; color: #0f172a;">${s.name}</div>
-              <div style="font-size: 11px; color: #64748b;">${s.designation} • <span style="color: #2563eb; font-weight: bold;">${s.department}</span></div>
+              <div style="font-size: 14px; font-weight: 800; color: #0f172a;">${escapeHtml(s.name)}</div>
+              <div style="font-size: 11px; color: #64748b;">${escapeHtml(s.designation)} • <span style="color: #2563eb; font-weight: bold;">${escapeHtml(s.department)}</span></div>
             </div>
           </div>
 
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; font-size: 11px;">
-            <div><span style="color: #64748b;">Employee ID:</span> <strong style="font-family: monospace; color: #1e40af;">${s.employeeId}</strong></div>
-            <div><span style="color: #64748b;">Parents Name:</span> <strong>${s.parentsName || 'N/A'}</strong></div>
-            <div><span style="color: #64748b;">Date of Birth / Age:</span> <strong>${s.dob || 'N/A'} (${s.age} Yrs, ${s.gender})</strong></div>
-            <div><span style="color: #64748b;">National ID (Aadhaar / PAN):</span> <strong style="font-family: monospace;">${s.nationalId || 'N/A'}</strong></div>
-            <div><span style="color: #64748b;">Mobile:</span> <strong style="font-family: monospace;">+91 ${s.mobile}</strong></div>
-            <div><span style="color: #64748b;">Bank Name:</span> <strong>${s.bankName || 'N/A'}</strong></div>
-            <div><span style="color: #64748b;">Bank Account No:</span> <strong style="font-family: monospace;">${s.bankAccountNumber || 'N/A'}</strong></div>
-            <div><span style="color: #64748b;">Bank IFSC Code:</span> <strong style="font-family: monospace; color: #0284c7;">${s.bankIfsc || 'N/A'}</strong></div>
-            <div style="grid-column: span 2;"><span style="color: #64748b;">Residential Address:</span> <strong>${s.address}, ${s.city}</strong></div>
+            <div><span style="color: #64748b;">Employee ID:</span> <strong style="font-family: monospace; color: #1e40af;">${escapeHtml(s.employeeId)}</strong></div>
+            <div><span style="color: #64748b;">Parents Name:</span> <strong>${escapeHtml(s.parentsName || 'N/A')}</strong></div>
+            <div><span style="color: #64748b;">Date of Birth / Age:</span> <strong>${escapeHtml(s.dob || 'N/A')} (${escapeHtml(s.age)} Yrs, ${escapeHtml(s.gender)})</strong></div>
+            <div><span style="color: #64748b;">National ID (Aadhaar / PAN):</span> <strong style="font-family: monospace;">${escapeHtml(s.nationalId || 'N/A')}</strong></div>
+            <div><span style="color: #64748b;">Mobile:</span> <strong style="font-family: monospace;">+91 ${escapeHtml(s.mobile)}</strong></div>
+            <div><span style="color: #64748b;">Bank Name:</span> <strong>${escapeHtml(s.bankName || 'N/A')}</strong></div>
+            <div><span style="color: #64748b;">Bank Account No:</span> <strong style="font-family: monospace;">${escapeHtml(s.bankAccountNumber || 'N/A')}</strong></div>
+            <div><span style="color: #64748b;">Bank IFSC Code:</span> <strong style="font-family: monospace; color: #0284c7;">${escapeHtml(s.bankIfsc || 'N/A')}</strong></div>
+            <div style="grid-column: span 2;"><span style="color: #64748b;">Residential Address:</span> <strong>${escapeHtml(s.address)}, ${escapeHtml(s.city)}</strong></div>
           </div>
         </div>
 
@@ -1193,11 +1194,11 @@ export const SalaryManagement: React.FC = () => {
           <div>This is a computer-generated salary payslip authenticated by LabCare LIMS.</div>
           <div style="display: flex; gap: 36px; text-align: center;">
             <div>
-              ${s.signatureUrl ? `<img src="${s.signatureUrl}" style="height: 34px; max-width: 130px; object-fit: contain; margin-bottom: 2px;" /><br/>` : '<div style="height: 24px;"></div>'}
+              ${sanitizeUrl(s.signatureUrl) ? `<img src="${sanitizeUrl(s.signatureUrl)}" style="height: 34px; max-width: 130px; object-fit: contain; margin-bottom: 2px;" /><br/>` : '<div style="height: 24px;"></div>'}
               <div style="border-top: 1px solid #0f172a; width: 130px; padding-top: 4px; font-weight: bold; color: #0f172a;">Employee Signature</div>
             </div>
             <div>
-              ${superAdminSig ? `<img src="${superAdminSig}" style="height: 34px; max-width: 130px; object-fit: contain; margin-bottom: 2px;" /><br/>` : '<div style="height: 24px;"></div>'}
+              ${sanitizeUrl(superAdminSig) ? `<img src="${sanitizeUrl(superAdminSig)}" style="height: 34px; max-width: 130px; object-fit: contain; margin-bottom: 2px;" /><br/>` : '<div style="height: 24px;"></div>'}
               <div style="border-top: 1px solid #0f172a; width: 140px; padding-top: 4px; font-weight: bold; color: #0f172a;">Authorized Signatory</div>
             </div>
           </div>
