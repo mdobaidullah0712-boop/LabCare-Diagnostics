@@ -1068,14 +1068,124 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const buildTestGroupsFromNames = (testNames: string[]): TestResultGroup[] => {
+    const groups: TestResultGroup[] = [];
+    const seenTestIds = new Set<string>();
+    const seenTestNames = new Set<string>();
+
+    const pushCatalogTest = (matchedTest: DiagnosticTest) => {
+      if (seenTestIds.has(matchedTest.id)) return;
+      seenTestIds.add(matchedTest.id);
+      seenTestNames.add(matchedTest.name.toLowerCase().trim());
+
+      if (matchedTest.parameters && matchedTest.parameters.length > 0) {
+        groups.push({
+          testId: matchedTest.id,
+          testName: matchedTest.name,
+          category: matchedTest.category || 'General Pathology',
+          parameters: matchedTest.parameters.map(param => {
+            const matchingRange = param.referenceRanges?.[0];
+            const rangeStr = matchingRange
+              ? matchingRange.textRange || `${matchingRange.normalMin} - ${matchingRange.normalMax}`
+              : '';
+            return {
+              parameterId: param.id,
+              parameterName: param.name,
+              observedValue: '',
+              unit: param.unit || '',
+              referenceRangeText: rangeStr,
+              flag: 'NORMAL',
+              method: param.method || ''
+            };
+          })
+        });
+      } else {
+        groups.push({
+          testId: matchedTest.id,
+          testName: matchedTest.name,
+          category: matchedTest.category || 'General Pathology',
+          parameters: [
+            {
+              parameterId: `PARAM-${Date.now()}-${cryptoRandomToken(3)}`,
+              parameterName: matchedTest.name,
+              observedValue: '',
+              unit: '',
+              referenceRangeText: 'Standard',
+              flag: 'NORMAL',
+              method: 'Automated Analyzer'
+            }
+          ]
+        });
+      }
+    };
+
+    (testNames || []).forEach(rawName => {
+      const cleanName = String(rawName || '').trim();
+      if (!cleanName) return;
+
+      // 1. Package match check
+      const matchedPkg = packages.find(
+        p => p.name.toLowerCase().trim() === cleanName.toLowerCase() || p.id === cleanName
+      );
+      if (matchedPkg && matchedPkg.includedTestIds?.length) {
+        matchedPkg.includedTestIds.forEach(tid => {
+          const pkgTest = tests.find(t => t.id === tid);
+          if (pkgTest) pushCatalogTest(pkgTest);
+        });
+        return;
+      }
+
+      // 2. Catalog/Custom resolution via shared resolver
+      const resolved = resolveDiagnosticTestItem(cleanName, tests);
+      const matchedTest =
+        tests.find(t => t.id === resolved.id) ||
+        tests.find(
+          t =>
+            t.name.toLowerCase().trim() === cleanName.toLowerCase() ||
+            t.code.toLowerCase().trim() === cleanName.toLowerCase() ||
+            cleanName.toLowerCase().includes(t.name.toLowerCase()) ||
+            t.name.toLowerCase().includes(cleanName.toLowerCase())
+        );
+
+      if (matchedTest) {
+        pushCatalogTest(matchedTest);
+      } else {
+        const key = resolved.name.toLowerCase().trim();
+        if (seenTestNames.has(key)) return;
+        seenTestNames.add(key);
+        groups.push({
+          testId: `TEST-${Date.now()}-${cryptoRandomToken(3)}`,
+          testName: resolved.name,
+          category: resolved.category || 'General Pathology',
+          parameters: [
+            {
+              parameterId: `PARAM-${Date.now()}-${cryptoRandomToken(3)}`,
+              parameterName: resolved.name,
+              observedValue: '',
+              unit: '',
+              referenceRangeText: 'Standard',
+              flag: 'NORMAL',
+              method: 'Automated Analyzer'
+            }
+          ]
+        });
+      }
+    });
+
+    return groups;
+  };
+
   const updateSampleStatus = (sampleId: string, status: SampleStatus, reason?: string) => {
+    const targetSample = samples.find(s => s.id === sampleId);
+
     setSamples(prev => {
       const updated = prev.map(s => {
         if (s.id === sampleId) {
+          const clearingRejection = status === 'ACCEPTED' || status === 'PROCESSING' || status === 'COLLECTED';
           return {
             ...s,
             status,
-            rejectionReason: reason || s.rejectionReason,
+            rejectionReason: clearingRejection ? undefined : (reason || s.rejectionReason),
             acceptedAt: status === 'ACCEPTED' ? new Date().toISOString() : s.acceptedAt,
             testedAt: status === 'PROCESSING' ? (s.testedAt || new Date().toISOString()) : s.testedAt,
             isTestedArchived: status === 'PROCESSING' ? true : s.isTestedArchived
@@ -1083,110 +1193,82 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         return s;
       });
-      localStorage.setItem('ldms_samples', JSON.stringify(updated));
+      safeStorageSetItem('ldms_samples', JSON.stringify(updated));
       return updated;
     });
 
-    // Find target sample
-    const targetSample = samples.find(s => s.id === sampleId);
     if (!targetSample) return;
 
     // 1. Also sync booking status
     if (targetSample.bookingId) {
-      setBookings(prev => prev.map(b => {
-        if (b.id === targetSample.bookingId) {
-          if (status === 'ACCEPTED' || status === 'PROCESSING') {
-            return { ...b, status: 'PROCESSING' };
+      setBookings(prev => {
+        const updated = prev.map(b => {
+          if (b.id === targetSample.bookingId) {
+            if (status === 'ACCEPTED' || status === 'PROCESSING') {
+              return { ...b, status: 'PROCESSING' as const };
+            }
+            if (status === 'COLLECTED' || status === 'RECEIVED_IN_LAB') {
+              return { ...b, status: 'SAMPLE_COLLECTED' as const };
+            }
+            if (status === 'REJECTED' || status === 'RECOLLECTION_REQUIRED') {
+              return { ...b, status: 'PENDING_SAMPLE' as const };
+            }
           }
-        }
-        return b;
-      }));
+          return b;
+        });
+        safeStorageSetItem('ldms_bookings', JSON.stringify(updated));
+        return updated;
+      });
     }
 
     // 2. When status is 'PROCESSING' (Run Test is clicked):
-    // Also send the same data to "Medical Technologist Workstation Diagnostic Test Result Entry & Validation" for result entry
+    // Create or update active unverified DiagnosticReport and pre-select for Result Entry
     if (status === 'PROCESSING') {
-      const linkedPatient = patients.find(p => 
-        p.id === targetSample.patientId || 
+      const linkedPatient = patients.find(p =>
+        p.id === targetSample.patientId ||
         (targetSample.patientRef && p.refNumber?.toUpperCase() === targetSample.patientRef.toUpperCase())
       );
 
-      // Check if report already exists for this sample/booking/patient
-      const existingReport = reports.find(r => 
-        (targetSample.bookingId && r.bookingId === targetSample.bookingId) ||
-        (targetSample.patientId && r.patientId === targetSample.patientId) ||
-        (targetSample.patientRef && r.patientRef?.toUpperCase() === targetSample.patientRef.toUpperCase())
-      );
+      // Match only active / unverified reports for this booking or patient so published historical reports aren't reopened
+      const existingReport =
+        reports.find(r => targetSample.bookingId && r.bookingId === targetSample.bookingId && r.status !== 'PUBLISHED') ||
+        reports.find(r =>
+          r.status !== 'PUBLISHED' &&
+          (
+            (targetSample.patientId && r.patientId === targetSample.patientId) ||
+            (targetSample.patientRef && r.patientRef?.toUpperCase() === targetSample.patientRef.toUpperCase())
+          )
+        );
 
       let reportIdForTech = '';
 
       if (existingReport) {
         reportIdForTech = existingReport.id;
-        setReports(prev => prev.map(r => {
-          if (r.id === existingReport.id) {
-            return {
-              ...r,
-              status: (r.status === 'PUBLISHED' || r.status === 'AWAITING_VERIFICATION') ? r.status : 'PENDING_ENTRY',
-              sampleReceivedDate: new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
-            };
-          }
-          return r;
-        }));
-      } else {
-        // Resolve test groups & investigation parameters from Master Catalog
-        const initialTestGroups: TestResultGroup[] = [];
+        const resolvedSampleGroups = buildTestGroupsFromNames(targetSample.testNames || []);
+        const existingGroupNames = new Set(
+          (existingReport.testGroups || []).map(g => g.testName.toLowerCase().trim())
+        );
+        const missingGroups = resolvedSampleGroups.filter(
+          g => !existingGroupNames.has(g.testName.toLowerCase().trim())
+        );
 
-        (targetSample.testNames || []).forEach(tName => {
-          const matchedTest = tests.find(t => 
-            t.name.toLowerCase().trim() === tName.toLowerCase().trim() ||
-            t.code.toLowerCase().trim() === tName.toLowerCase().trim() ||
-            tName.toLowerCase().includes(t.name.toLowerCase()) ||
-            t.name.toLowerCase().includes(tName.toLowerCase())
-          );
-
-          if (matchedTest && matchedTest.parameters && matchedTest.parameters.length > 0) {
-            initialTestGroups.push({
-              testId: matchedTest.id,
-              testName: matchedTest.name,
-              category: matchedTest.category || 'General Pathology',
-              parameters: matchedTest.parameters.map(param => {
-                const matchingRange = param.referenceRanges?.[0];
-                const rangeStr = matchingRange ? (
-                  matchingRange.textRange || `${matchingRange.normalMin} - ${matchingRange.normalMax}`
-                ) : '';
-
-                return {
-                  parameterId: param.id,
-                  parameterName: param.name,
-                  observedValue: '',
-                  unit: param.unit || '',
-                  referenceRangeText: rangeStr,
-                  flag: 'NORMAL',
-                  method: param.method || ''
-                };
-              })
-            });
-          } else {
-            initialTestGroups.push({
-              testId: `TEST-${Date.now()}-${cryptoRandomToken(3)}`,
-              testName: tName,
-              category: 'General Pathology',
-              parameters: [
-                {
-                  parameterId: `PARAM-${Date.now()}-1`,
-                  parameterName: tName,
-                  observedValue: '',
-                  unit: '',
-                  referenceRangeText: 'Standard',
-                  flag: 'NORMAL',
-                  method: 'Automated Analyzer'
-                }
-              ]
-            });
-          }
+        setReports(prev => {
+          const updated: DiagnosticReport[] = prev.map(r => {
+            if (r.id === existingReport.id) {
+              return {
+                ...r,
+                status: r.status === 'AWAITING_VERIFICATION' ? r.status : ('PENDING_ENTRY' as const),
+                sampleReceivedDate: new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }),
+                testGroups: missingGroups.length > 0 ? [...r.testGroups, ...missingGroups] : r.testGroups
+              };
+            }
+            return r;
+          });
+          safeStorageSetItem('ldms_reports', JSON.stringify(updated));
+          return updated;
         });
-
-        // Generate unique non-serial report number (no 9054, 9055, 9056 serial numbers)
+      } else {
+        const initialTestGroups = buildTestGroupsFromNames(targetSample.testNames || []);
         const reportNum = generateUniqueReportNumber(reports);
         reportIdForTech = reportNum;
 
@@ -1202,13 +1284,13 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           gender: linkedPatient?.gender || 'Male',
           mobile: linkedPatient?.mobile || '',
           referringDoctorName: linkedPatient?.referringDoctorName || 'Self / General OPD',
-          sampleCollectionDate: targetSample.collectionTime 
-            ? new Date(targetSample.collectionTime).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) 
+          sampleCollectionDate: targetSample.collectionTime
+            ? new Date(targetSample.collectionTime).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
             : new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }),
           sampleReceivedDate: new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }),
           reportDate: new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }),
           status: 'PENDING_ENTRY',
-          technicianName: 'Ramesh Patel, DMLT',
+          technicianName: currentStaffUser?.name || 'Ramesh Patel, DMLT',
           qrCodeVerificationUrl: `https://labcare-diagnostics.netlify.app/reports?rpt=${reportNum}&auth=${cryptoRandomToken(8)}`,
           version: 1,
           downloadCount: 0,
@@ -1217,15 +1299,19 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           testGroups: initialTestGroups
         };
 
-        setReports(prev => [newReport, ...prev]);
+        setReports(prev => {
+          const updated = [newReport, ...prev];
+          safeStorageSetItem('ldms_reports', JSON.stringify(updated));
+          return updated;
+        });
       }
 
-      // Pre-select this report for the Medical Technologist Workstation
       if (reportIdForTech) {
-        sessionStorage.setItem('ldms_select_report_id', reportIdForTech);
+        try {
+          sessionStorage.setItem('ldms_select_report_id', reportIdForTech);
+        } catch {}
       }
 
-      // Send in-app notification to Medical Technologist
       const notif: NotificationItem = {
         id: `NOTIF-${Date.now()}`,
         title: 'Specimen Sent to Result Entry',
@@ -1286,51 +1372,91 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const deleteSample = (id: string) => {
-    setSamples(prev => prev.filter(s => s.id !== id));
+    setSamples(prev => {
+      const updated = prev.filter(s => s.id !== id);
+      safeStorageSetItem('ldms_samples', JSON.stringify(updated));
+      return updated;
+    });
     void deleteRecordFromSupabase('samples', id);
   };
 
   const saveResultsDraft = (reportId: string, testGroups: TestResultGroup[], remarks: string, interpretation: string) => {
-    setReports(prev => prev.map(r => {
-      if (r.id === reportId) {
-        return {
-          ...r,
-          testGroups,
-          clinicalRemarks: remarks,
-          interpretation,
-          status: 'UNDER_PROCESSING'
-        };
-      }
-      return r;
-    }));
+    setReports(prev => {
+      const updated: DiagnosticReport[] = prev.map(r => {
+        if (r.id === reportId) {
+          if (r.status === 'PUBLISHED') return r;
+          return {
+            ...r,
+            testGroups,
+            clinicalRemarks: remarks,
+            interpretation,
+            status: r.status === 'AWAITING_VERIFICATION' ? ('AWAITING_VERIFICATION' as const) : ('UNDER_PROCESSING' as const)
+          };
+        }
+        return r;
+      });
+      safeStorageSetItem('ldms_reports', JSON.stringify(updated));
+      return updated;
+    });
   };
 
   const submitForVerification = (reportId: string, testGroups: TestResultGroup[], remarks: string, interpretation: string) => {
     const technician = staff.find(s => s.role === 'TECHNICIAN' || (currentStaffUser && s.id === currentStaffUser.id)) || currentStaffUser;
-    const techName = currentStaffUser?.name || 'Ramesh Patel, DMLT';
+    const techName = currentStaffUser?.name || technician?.name || 'Ramesh Patel, DMLT';
     const techSig = currentStaffUser?.signatureUrl || technician?.signatureUrl || DEFAULT_STAFF_SIGNATURES.TECHNICIAN;
 
-    setReports(prev => prev.map(r => {
-      if (r.id === reportId) {
-        return {
-          ...r,
-          testGroups,
-          clinicalRemarks: remarks,
-          interpretation,
-          status: 'AWAITING_VERIFICATION',
-          technicianName: r.technicianName || techName,
-          technicianSignatureUrl: r.technicianSignatureUrl || techSig,
-          correctionRemarks: undefined,
-          reportDate: new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
-        };
-      }
-      return r;
-    }));
-
-    // Sync booking status to READY_FOR_VERIFICATION
     const rpt = reports.find(r => r.id === reportId);
+
+    setReports(prev => {
+      const updated = prev.map(r => {
+        if (r.id === reportId) {
+          if (r.status === 'PUBLISHED') return r;
+          return {
+            ...r,
+            testGroups,
+            clinicalRemarks: remarks,
+            interpretation,
+            status: 'AWAITING_VERIFICATION' as const,
+            technicianName: currentStaffUser?.name || r.technicianName || techName,
+            technicianSignatureUrl: currentStaffUser?.signatureUrl || r.technicianSignatureUrl || techSig,
+            correctionRemarks: undefined,
+            reportDate: new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
+          };
+        }
+        return r;
+      });
+      safeStorageSetItem('ldms_reports', JSON.stringify(updated));
+      return updated;
+    });
+
     if (rpt) {
-      setBookings(prev => prev.map(b => b.id === rpt.bookingId ? { ...b, status: 'READY_FOR_VERIFICATION' } : b));
+      // Sync booking status to READY_FOR_VERIFICATION
+      setBookings(prev => {
+        const updated = prev.map(b => b.id === rpt.bookingId ? { ...b, status: 'READY_FOR_VERIFICATION' as const } : b);
+        safeStorageSetItem('ldms_bookings', JSON.stringify(updated));
+        return updated;
+      });
+
+      // Transition archived tested sample from PROCESSING -> ACCEPTED (Completed)
+      setSamples(prev => {
+        const updated = prev.map(s => {
+          const matchesReport =
+            (rpt.bookingId && s.bookingId === rpt.bookingId) ||
+            (rpt.patientId && s.patientId === rpt.patientId) ||
+            (rpt.patientRef && s.patientRef?.toUpperCase() === rpt.patientRef.toUpperCase());
+          if (matchesReport && s.status === 'PROCESSING') {
+            return {
+              ...s,
+              status: 'ACCEPTED' as const,
+              isTestedArchived: true,
+              testedAt: s.testedAt || new Date().toISOString()
+            };
+          }
+          return s;
+        });
+        safeStorageSetItem('ldms_samples', JSON.stringify(updated));
+        return updated;
+      });
     }
 
     // Trigger notification for Pathologist
@@ -1394,41 +1520,55 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const rejectReport = (reportId: string, remarks: string) => {
-    setReports(prev => prev.map(r => {
-      if (r.id === reportId) {
-        return {
-          ...r,
-          status: 'REJECTED',
-          clinicalRemarks: remarks
-        };
-      }
-      return r;
-    }));
-
-    // Sync booking status back to PROCESSING for re-run
     const rpt = reports.find(r => r.id === reportId);
+    setReports(prev => {
+      const updated = prev.map(r => {
+        if (r.id === reportId) {
+          return {
+            ...r,
+            status: 'REJECTED' as const,
+            clinicalRemarks: remarks
+          };
+        }
+        return r;
+      });
+      safeStorageSetItem('ldms_reports', JSON.stringify(updated));
+      return updated;
+    });
+
     if (rpt) {
-      setBookings(prev => prev.map(b => b.id === rpt.bookingId ? { ...b, status: 'PROCESSING' } : b));
+      setBookings(prev => {
+        const updated = prev.map(b => b.id === rpt.bookingId ? { ...b, status: 'PROCESSING' as const } : b);
+        safeStorageSetItem('ldms_bookings', JSON.stringify(updated));
+        return updated;
+      });
     }
   };
 
   const sendBackForCorrection = (reportId: string, remarks: string) => {
-    setReports(prev => prev.map(r => {
-      if (r.id === reportId) {
-        return {
-          ...r,
-          status: 'UNDER_PROCESSING', // Returned to Medical Technologist Workstation
-          correctionRemarks: remarks,
-          clinicalRemarks: remarks || r.clinicalRemarks
-        };
-      }
-      return r;
-    }));
-
-    // Sync booking status back to PROCESSING for technologist workstation
     const rpt = reports.find(r => r.id === reportId);
+    setReports(prev => {
+      const updated = prev.map(r => {
+        if (r.id === reportId) {
+          return {
+            ...r,
+            status: 'UNDER_PROCESSING' as const, // Returned to Medical Technologist Workstation
+            correctionRemarks: remarks,
+            clinicalRemarks: remarks || r.clinicalRemarks
+          };
+        }
+        return r;
+      });
+      safeStorageSetItem('ldms_reports', JSON.stringify(updated));
+      return updated;
+    });
+
     if (rpt) {
-      setBookings(prev => prev.map(b => b.id === rpt.bookingId ? { ...b, status: 'PROCESSING' } : b));
+      setBookings(prev => {
+        const updated = prev.map(b => b.id === rpt.bookingId ? { ...b, status: 'PROCESSING' as const } : b);
+        safeStorageSetItem('ldms_bookings', JSON.stringify(updated));
+        return updated;
+      });
     }
 
     // Trigger notification for Medical Technologist Workstation

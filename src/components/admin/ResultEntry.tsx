@@ -1,6 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useLab } from '../../context/LabContext';
 import { DiagnosticReport, TestResultGroup, ParameterResult, ResultFlag } from '../../types';
+import { copyToClipboard } from '../../utils/clipboardUtils';
+import { cryptoRandomToken, safeJsonParse } from '../../utils/security';
 import { 
   ClipboardEdit, 
   Search, 
@@ -39,17 +41,36 @@ export const ResultEntry: React.FC = () => {
   // 1-Click Clipboard copy state & toast
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showToast = (msg: string, duration = 3000) => {
+    setToastMsg(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToastMsg(null), duration);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const cloneGroups = (groups: TestResultGroup[] | undefined): TestResultGroup[] => {
+    return safeJsonParse<TestResultGroup[]>(JSON.stringify(groups || []), []);
+  };
 
   // Worklist filter tab: PENDING (default for technician), SUBMITTED, ALL
   const [worklistTab, setWorklistTab] = useState<'PENDING' | 'SUBMITTED' | 'ALL'>('PENDING');
 
   // Find reports that are either in PENDING_ENTRY, UNDER_PROCESSING, or REJECTED (awaiting technician entry)
   const [selectedReportId, setSelectedReportId] = useState<string>(() => {
-    const preselected = sessionStorage.getItem('ldms_select_report_id');
-    if (preselected && reports.some(r => r.id === preselected || r.reportNumber === preselected || r.patientRef === preselected)) {
-      const match = reports.find(r => r.id === preselected || r.reportNumber === preselected || r.patientRef === preselected);
-      if (match) return match.id;
-    }
+    try {
+      const preselected = sessionStorage.getItem('ldms_select_report_id');
+      if (preselected && reports.some(r => r.id === preselected || r.reportNumber === preselected || r.patientRef === preselected)) {
+        const match = reports.find(r => r.id === preselected || r.reportNumber === preselected || r.patientRef === preselected);
+        if (match) return match.id;
+      }
+    } catch {}
     const active = reports.find(r => r.status === 'PENDING_ENTRY' || r.status === 'UNDER_PROCESSING' || r.status === 'REJECTED');
     return active ? active.id : (reports[0]?.id || '');
   });
@@ -58,7 +79,7 @@ export const ResultEntry: React.FC = () => {
 
   // Local state for editing the active report's test groups
   const [editingGroups, setEditingGroups] = useState<TestResultGroup[]>(() => {
-    return activeReport ? JSON.parse(JSON.stringify(activeReport.testGroups)) : [];
+    return activeReport ? cloneGroups(activeReport.testGroups) : [];
   });
 
   const [clinicalRemarks, setClinicalRemarks] = useState(activeReport?.clinicalRemarks || '');
@@ -67,16 +88,25 @@ export const ResultEntry: React.FC = () => {
 
   // Listen for newly sent reports (e.g. from "Run Test" in Phlebotomy & Specimen Accessioning)
   useEffect(() => {
-    const preselected = sessionStorage.getItem('ldms_select_report_id');
-    if (preselected) {
-      const match = reports.find(r => r.id === preselected || r.reportNumber === preselected || r.patientRef === preselected);
-      if (match) {
-        handleSelectReport(match);
-        setWorklistTab('PENDING');
-        sessionStorage.removeItem('ldms_select_report_id');
-        return;
+    try {
+      const preselected = sessionStorage.getItem('ldms_select_report_id');
+      if (preselected) {
+        const match = reports.find(r => r.id === preselected || r.reportNumber === preselected || r.patientRef === preselected);
+        if (match) {
+          handleSelectReport(match);
+          if (match.status === 'AWAITING_VERIFICATION') {
+            setWorklistTab('SUBMITTED');
+          } else if (match.status === 'PUBLISHED') {
+            setWorklistTab('ALL');
+          } else {
+            setWorklistTab('PENDING');
+          }
+          setWorklistCurrentPage(1);
+          sessionStorage.removeItem('ldms_select_report_id');
+          return;
+        }
       }
-    }
+    } catch {}
     // If currently selected report is missing, pick the first pending report
     if (!reports.some(r => r.id === selectedReportId)) {
       const firstPending = reports.find(r => r.status === 'PENDING_ENTRY' || r.status === 'UNDER_PROCESSING' || r.status === 'REJECTED') || reports[0];
@@ -92,9 +122,14 @@ export const ResultEntry: React.FC = () => {
   const [tempTitle, setTempTitle] = useState('');
   const [tempCategory, setTempCategory] = useState('');
 
+  // Confirmation modals (replaces blocking window.confirm & empty submit accidents)
+  const [deletingGroupIndex, setDeletingGroupIndex] = useState<number | null>(null);
+  const [confirmBlankSubmitOpen, setConfirmBlankSubmitOpen] = useState(false);
+
   // "Add New Table" Modal State
   const [addTableModalOpen, setAddTableModalOpen] = useState(false);
   const [addTableMode, setAddTableMode] = useState<'catalog' | 'custom'>('catalog');
+  const [catalogTestSearch, setCatalogTestSearch] = useState('');
   const [selectedCatalogTestId, setSelectedCatalogTestId] = useState('');
   const [customTestName, setCustomTestName] = useState('');
   const [customCategory, setCustomCategory] = useState('Hematology');
@@ -105,64 +140,54 @@ export const ResultEntry: React.FC = () => {
   // When changing selected report in sidebar, reload local copy
   const handleSelectReport = (r: DiagnosticReport) => {
     setSelectedReportId(r.id);
-    setEditingGroups(JSON.parse(JSON.stringify(r.testGroups)));
+    setEditingGroups(cloneGroups(r.testGroups));
     setClinicalRemarks(r.clinicalRemarks || '');
     setInterpretation(r.interpretation || '');
     setStatusNotice(null);
     setEditableGroupIndices([]);
     setEditingTitleIndex(null);
+    setDeletingGroupIndex(null);
   };
 
-  // Robust clipboard copy handler with fallback for HTTP / network origins
+  // Robust clipboard copy handler using shared LAN-safe utility
   const handleCopyText = async (text: string, label: string, key: string) => {
-    let success = false;
-    try {
-      if (navigator?.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        success = true;
-      }
-    } catch {
-      success = false;
-    }
-
-    if (!success) {
-      try {
-        const textArea = document.createElement('textarea');
-        textArea.value = text;
-        textArea.style.position = 'fixed';
-        textArea.style.left = '-9999px';
-        textArea.style.top = '-9999px';
-        document.body.appendChild(textArea);
-        textArea.focus();
-        textArea.select();
-        success = document.execCommand('copy');
-        document.body.removeChild(textArea);
-      } catch (err) {
-        console.error('Copy fallback failed:', err);
-      }
-    }
+    await copyToClipboard(text);
 
     setCopiedKey(key);
-    setToastMsg(`Copied ${label}: ${text}`);
+    showToast(`Copied ${label}: ${text}`, 3500);
     setTimeout(() => {
       setCopiedKey(prev => (prev === key ? null : prev));
     }, 2000);
-    setTimeout(() => {
-      setToastMsg(null);
-    }, 3500);
   };
 
-  // Helper to compute automatic flag based on numeric value & range text
-  const computeFlag = (valStr: string, rangeStr: string): ResultFlag => {
+  // Helper to compute automatic flag based on numeric value & range text (gender-aware, negation-safe)
+  const computeFlag = (valStr: string, rangeStr: string, patientGender?: string): ResultFlag => {
     if (!valStr || !valStr.trim()) return 'NORMAL';
     const cleanVal = valStr.trim().toLowerCase();
 
-    // Qualitative flags (e.g. positive/reactive -> HIGH, nil/negative -> NORMAL)
-    if (cleanVal.includes('positive') || cleanVal.includes('reactive') || cleanVal.includes('detected') || cleanVal.includes('present')) {
-      return 'HIGH';
-    }
-    if (cleanVal.includes('negative') || cleanVal.includes('non-reactive') || cleanVal.includes('not detected') || cleanVal.includes('nil')) {
+    // Check NEGATIVE / NORMAL qualitative findings FIRST (so "not detected" doesn't match "detected")
+    if (
+      cleanVal.includes('not detected') ||
+      cleanVal.includes('non-reactive') ||
+      cleanVal.includes('non reactive') ||
+      cleanVal.includes('nonreactive') ||
+      cleanVal.includes('negative') ||
+      cleanVal.includes('absent') ||
+      cleanVal === 'nil' ||
+      cleanVal === 'normal' ||
+      cleanVal === 'none'
+    ) {
       return 'NORMAL';
+    }
+
+    // Qualitative positive/reactive alerts
+    if (
+      cleanVal.includes('positive') ||
+      cleanVal.includes('reactive') ||
+      cleanVal.includes('detected') ||
+      cleanVal.includes('present')
+    ) {
+      return 'HIGH';
     }
 
     const val = parseFloat(cleanVal);
@@ -170,37 +195,51 @@ export const ResultEntry: React.FC = () => {
 
     if (!rangeStr || !rangeStr.trim()) return 'NORMAL';
 
+    // Select gender-matching segment when range contains both Male and Female criteria
+    let effectiveRange = rangeStr;
+    if (patientGender && /male/i.test(rangeStr) && /female/i.test(rangeStr)) {
+      const genderLower = patientGender.toLowerCase();
+      const segments = rangeStr.split(/[\n|;,]+/).map(s => s.trim()).filter(Boolean);
+      const genderMatch = segments.find(seg => {
+        const lower = seg.toLowerCase();
+        return genderLower === 'female' ? lower.includes('female') : /\bmale\b/.test(lower);
+      });
+      if (genderMatch) {
+        effectiveRange = genderMatch;
+      }
+    }
+
     // Parse range format like "13.5 - 17.5"
-    const match = rangeStr.match(/([\d\.]+)\s*-\s*([\d\.]+)/);
+    const match = effectiveRange.match(/(-?[\d.]+)\s*-\s*(-?[\d.]+)/);
     if (match) {
       const min = parseFloat(match[1]);
       const max = parseFloat(match[2]);
       if (!isNaN(min) && !isNaN(max)) {
-        if (val < min * 0.6) return 'CRITICAL_LOW';
+        if (min > 0 && val < min * 0.6) return 'CRITICAL_LOW';
         if (val < min) return 'LOW';
-        if (val > max * 1.5) return 'CRITICAL_HIGH';
+        if (max > 0 && val > max * 1.5) return 'CRITICAL_HIGH';
         if (val > max) return 'HIGH';
         return 'NORMAL';
       }
     }
 
-    // "< Max" format
-    const lessMatch = rangeStr.match(/<\s*=?\s*([\d\.]+)/);
+    // "< Max" / "<= Max" format
+    const lessMatch = effectiveRange.match(/<\s*=?\s*(-?[\d.]+)/);
     if (lessMatch) {
       const max = parseFloat(lessMatch[1]);
       if (!isNaN(max)) {
-        if (val > max * 1.5) return 'CRITICAL_HIGH';
+        if (max > 0 && val > max * 1.5) return 'CRITICAL_HIGH';
         if (val > max) return 'HIGH';
         return 'NORMAL';
       }
     }
 
-    // "> Min" format
-    const greaterMatch = rangeStr.match(/>\s*=?\s*([\d\.]+)/);
+    // "> Min" / ">= Min" format
+    const greaterMatch = effectiveRange.match(/>\s*=?\s*(-?[\d.]+)/);
     if (greaterMatch) {
       const min = parseFloat(greaterMatch[1]);
       if (!isNaN(min)) {
-        if (val < min * 0.6) return 'CRITICAL_LOW';
+        if (min > 0 && val < min * 0.6) return 'CRITICAL_LOW';
         if (val < min) return 'LOW';
         return 'NORMAL';
       }
@@ -209,27 +248,42 @@ export const ResultEntry: React.FC = () => {
     return 'NORMAL';
   };
 
-  // Directly change/override Auto Flag
+  // Directly change/override Auto Flag (immutable nested update)
   const handleFlagChange = (groupIndex: number, paramIndex: number, newFlag: ResultFlag) => {
-    setEditingGroups(prev => {
-      const updated = [...prev];
-      const targetParam = { ...updated[groupIndex].parameters[paramIndex] };
-      targetParam.flag = newFlag;
-      updated[groupIndex].parameters[paramIndex] = targetParam;
-      return updated;
-    });
+    setEditingGroups(prev =>
+      prev.map((grp, gIdx) =>
+        gIdx !== groupIndex
+          ? grp
+          : {
+              ...grp,
+              parameters: grp.parameters.map((p, pIdx) =>
+                pIdx === paramIndex ? { ...p, flag: newFlag } : p
+              )
+            }
+      )
+    );
   };
 
-  // Update observed value and recompute auto flag
+  // Update observed value and recompute auto flag (immutable nested update)
   const handleValueChange = (groupIndex: number, paramIndex: number, newValue: string) => {
-    setEditingGroups(prev => {
-      const updated = [...prev];
-      const targetParam = { ...updated[groupIndex].parameters[paramIndex] };
-      targetParam.observedValue = newValue;
-      targetParam.flag = computeFlag(newValue, targetParam.referenceRangeText);
-      updated[groupIndex].parameters[paramIndex] = targetParam;
-      return updated;
-    });
+    setEditingGroups(prev =>
+      prev.map((grp, gIdx) =>
+        gIdx !== groupIndex
+          ? grp
+          : {
+              ...grp,
+              parameters: grp.parameters.map((p, pIdx) =>
+                pIdx === paramIndex
+                  ? {
+                      ...p,
+                      observedValue: newValue,
+                      flag: computeFlag(newValue, p.referenceRangeText, activeReport?.gender)
+                    }
+                  : p
+              )
+            }
+      )
+    );
   };
 
   // Toggle field editing mode for a specific test table
@@ -248,24 +302,27 @@ export const ResultEntry: React.FC = () => {
 
   // Save edited table title and category
   const handleSaveTitle = (gIdx: number) => {
-    setEditingGroups(prev => {
-      const updated = [...prev];
-      updated[gIdx] = {
-        ...updated[gIdx],
-        testName: tempTitle.trim() || updated[gIdx].testName,
-        category: tempCategory.trim() || updated[gIdx].category
-      };
-      return updated;
-    });
+    const resolvedTitle = tempTitle.trim() || editingGroups[gIdx]?.testName || 'Diagnostic Investigation';
+    setEditingGroups(prev =>
+      prev.map((grp, idx) =>
+        idx !== gIdx
+          ? grp
+          : {
+              ...grp,
+              testName: tempTitle.trim() || grp.testName,
+              category: tempCategory.trim() || grp.category
+            }
+      )
+    );
     setEditingTitleIndex(null);
-    setToastMsg(`Table title updated to "${tempTitle.trim() || editingGroups[gIdx].testName}"`);
-    setTimeout(() => setToastMsg(null), 2500);
+    showToast(`Table title updated to "${resolvedTitle}"`, 2500);
   };
 
   // Add a new parameter row into a specific table
   const handleAddParameter = (gIdx: number) => {
+    const groupName = editingGroups[gIdx]?.testName || 'Table';
     const newParam: ParameterResult = {
-      parameterId: `PARAM-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      parameterId: `PARAM-${Date.now()}-${cryptoRandomToken(3)}`,
       parameterName: 'New Parameter',
       observedValue: '',
       unit: '',
@@ -274,58 +331,72 @@ export const ResultEntry: React.FC = () => {
       method: ''
     };
 
-    setEditingGroups(prev => {
-      const updated = [...prev];
-      updated[gIdx] = {
-        ...updated[gIdx],
-        parameters: [...updated[gIdx].parameters, newParam]
-      };
-      return updated;
-    });
+    setEditingGroups(prev =>
+      prev.map((grp, idx) =>
+        idx !== gIdx ? grp : { ...grp, parameters: [...grp.parameters, newParam] }
+      )
+    );
 
-    if (!editableGroupIndices.includes(gIdx)) {
-      setEditableGroupIndices(prev => [...prev, gIdx]);
-    }
-
-    setToastMsg(`Added parameter to "${editingGroups[gIdx].testName}"`);
-    setTimeout(() => setToastMsg(null), 2500);
+    setEditableGroupIndices(prev => (prev.includes(gIdx) ? prev : [...prev, gIdx]));
+    showToast(`Added parameter to "${groupName}"`, 2500);
   };
 
   // Delete a parameter row from a table
   const handleDeleteParameter = (gIdx: number, pIdx: number) => {
-    setEditingGroups(prev => {
-      const updated = [...prev];
-      const group = { ...updated[gIdx] };
-      group.parameters = group.parameters.filter((_, idx) => idx !== pIdx);
-      updated[gIdx] = group;
-      return updated;
-    });
+    setEditingGroups(prev =>
+      prev.map((grp, idx) =>
+        idx !== gIdx
+          ? grp
+          : { ...grp, parameters: grp.parameters.filter((_, rowIdx) => rowIdx !== pIdx) }
+      )
+    );
   };
 
-  // Delete an entire table / investigation group
+  // Request delete table via in-app confirmation modal
   const handleDeleteGroup = (gIdx: number) => {
-    const targetGroup = editingGroups[gIdx];
-    if (window.confirm(`Are you sure you want to remove the table "${targetGroup.testName}" from this report?`)) {
-      setEditingGroups(prev => prev.filter((_, idx) => idx !== gIdx));
-      setToastMsg(`Removed table: ${targetGroup.testName}`);
-      setTimeout(() => setToastMsg(null), 2500);
+    setDeletingGroupIndex(gIdx);
+  };
+
+  const confirmDeleteGroup = () => {
+    if (deletingGroupIndex === null) return;
+    const targetGroup = editingGroups[deletingGroupIndex];
+    const targetIdx = deletingGroupIndex;
+    setEditingGroups(prev => prev.filter((_, idx) => idx !== targetIdx));
+    setEditableGroupIndices(prev =>
+      prev.filter(i => i !== targetIdx).map(i => (i > targetIdx ? i - 1 : i))
+    );
+    if (editingTitleIndex === targetIdx) setEditingTitleIndex(null);
+    setDeletingGroupIndex(null);
+    if (targetGroup) {
+      showToast(`Removed table: ${targetGroup.testName}`, 2500);
     }
   };
 
-  // Edit individual parameter field (parameterName, unit, referenceRangeText, method)
+  // Edit individual parameter field (immutable nested update)
   const handleParamFieldChange = (gIdx: number, pIdx: number, field: keyof ParameterResult, val: string) => {
-    setEditingGroups(prev => {
-      const updated = [...prev];
-      const param = { ...updated[gIdx].parameters[pIdx], [field]: val };
-      if (field === 'referenceRangeText' || field === 'observedValue') {
-        param.flag = computeFlag(param.observedValue, param.referenceRangeText);
-      }
-      updated[gIdx].parameters[pIdx] = param;
-      return updated;
-    });
+    setEditingGroups(prev =>
+      prev.map((grp, idx) => {
+        if (idx !== gIdx) return grp;
+        return {
+          ...grp,
+          parameters: grp.parameters.map((p, rowIdx) => {
+            if (rowIdx !== pIdx) return p;
+            const updatedParam = { ...p, [field]: val };
+            if (field === 'referenceRangeText' || field === 'observedValue') {
+              updatedParam.flag = computeFlag(
+                updatedParam.observedValue,
+                updatedParam.referenceRangeText,
+                activeReport?.gender
+              );
+            }
+            return updatedParam;
+          })
+        };
+      })
+    );
   };
 
-  // Add new table from Master Catalog
+  // Add new table from Master Catalog (preserving textRange when present)
   const handleAddNewTableFromCatalog = () => {
     const targetTest = tests.find(t => t.id === selectedCatalogTestId);
     if (!targetTest) return;
@@ -334,21 +405,25 @@ export const ResultEntry: React.FC = () => {
       testId: targetTest.id,
       testName: targetTest.name,
       category: targetTest.category,
-      parameters: targetTest.parameters && targetTest.parameters.length > 0 
-        ? targetTest.parameters.map(p => ({
-            parameterId: p.id,
-            parameterName: p.name,
-            observedValue: '',
-            unit: p.unit || '',
-            referenceRangeText: p.referenceRanges?.[0] 
-              ? `${p.referenceRanges[0].normalMin} - ${p.referenceRanges[0].normalMax}` 
-              : '',
-            flag: 'NORMAL',
-            method: p.method || ''
-          }))
+      parameters: targetTest.parameters && targetTest.parameters.length > 0
+        ? targetTest.parameters.map(p => {
+            const firstRange = p.referenceRanges?.[0];
+            const rangeText = firstRange
+              ? firstRange.textRange || `${firstRange.normalMin} - ${firstRange.normalMax}`
+              : '';
+            return {
+              parameterId: p.id,
+              parameterName: p.name,
+              observedValue: '',
+              unit: p.unit || '',
+              referenceRangeText: rangeText,
+              flag: 'NORMAL',
+              method: p.method || ''
+            };
+          })
         : [
             {
-              parameterId: `PARAM-${Date.now()}-1`,
+              parameterId: `PARAM-${Date.now()}-${cryptoRandomToken(3)}`,
               parameterName: targetTest.name,
               observedValue: '',
               unit: '',
@@ -362,8 +437,8 @@ export const ResultEntry: React.FC = () => {
     setEditingGroups(prev => [...prev, newGroup]);
     setAddTableModalOpen(false);
     setSelectedCatalogTestId('');
-    setToastMsg(`Added table: ${targetTest.name} (${targetTest.category})`);
-    setTimeout(() => setToastMsg(null), 3000);
+    setCatalogTestSearch('');
+    showToast(`Added table: ${targetTest.name} (${targetTest.category})`, 3000);
   };
 
   // Add new custom investigation table
@@ -371,12 +446,12 @@ export const ResultEntry: React.FC = () => {
     if (!customTestName.trim()) return;
 
     const newGroup: TestResultGroup = {
-      testId: `CUST-${Date.now()}`,
+      testId: `CUST-${Date.now()}-${cryptoRandomToken(2)}`,
       testName: customTestName.trim(),
       category: customCategory.trim() || 'General',
       parameters: [
         {
-          parameterId: `PARAM-${Date.now()}-1`,
+          parameterId: `PARAM-${Date.now()}-${cryptoRandomToken(3)}`,
           parameterName: customParamName.trim() || 'Investigation Parameter',
           observedValue: '',
           unit: customUnit.trim() || '',
@@ -393,18 +468,22 @@ export const ResultEntry: React.FC = () => {
     setCustomParamName('');
     setCustomUnit('');
     setCustomRange('');
-    setToastMsg(`Added custom table: ${newGroup.testName}`);
-    setTimeout(() => setToastMsg(null), 3000);
+    showToast(`Added custom table: ${newGroup.testName}`, 3000);
   };
 
   const handleSaveDraft = () => {
-    if (!activeReport) return;
+    if (!activeReport || activeReport.status === 'PUBLISHED') return;
     saveResultsDraft(activeReport.id, editingGroups, clinicalRemarks, interpretation);
-    setStatusNotice({ type: 'success', msg: 'Results draft saved successfully with all updated tables and parameters.' });
+    setStatusNotice({
+      type: 'success',
+      msg: activeReport.status === 'AWAITING_VERIFICATION'
+        ? 'Updated submitted values while keeping report in Pathologist Verification queue.'
+        : 'Results draft saved successfully with all updated tables and parameters.'
+    });
   };
 
-  const handleSubmitVerification = () => {
-    if (!activeReport) return;
+  const executeSubmitVerification = () => {
+    if (!activeReport || activeReport.status === 'PUBLISHED') return;
     const hasCritical = editingGroups.some(g =>
       g.parameters.some(p => p.flag === 'CRITICAL_HIGH' || p.flag === 'CRITICAL_LOW')
     );
@@ -414,6 +493,7 @@ export const ResultEntry: React.FC = () => {
     const submittedNum = activeReport.reportNumber;
 
     submitForVerification(submittedId, editingGroups, clinicalRemarks, interpretation);
+    setConfirmBlankSubmitOpen(false);
 
     if (hasCritical) {
       setStatusNotice({
@@ -427,17 +507,31 @@ export const ResultEntry: React.FC = () => {
       });
     }
 
-    setToastMsg(`Transferred ${submittedNum} to Consultant Pathologist Verification Station`);
-    setTimeout(() => setToastMsg(null), 3500);
+    showToast(`Transferred ${submittedNum} to Consultant Pathologist Verification Station`, 3500);
 
-    // If on PENDING tab, advance to next pending report in the technician worklist
-    const nextPending = reports.find(r => 
-      r.id !== submittedId && 
+    // Advance to next pending report if any; otherwise switch worklist view to Submitted cleanly
+    const nextPending = reports.find(r =>
+      r.id !== submittedId &&
       (r.status === 'PENDING_ENTRY' || r.status === 'UNDER_PROCESSING' || r.status === 'REJECTED')
     );
     if (nextPending) {
       handleSelectReport(nextPending);
+    } else if (worklistTab === 'PENDING') {
+      setWorklistTab('SUBMITTED');
+      setWorklistCurrentPage(1);
     }
+  };
+
+  const handleSubmitVerification = () => {
+    if (!activeReport || activeReport.status === 'PUBLISHED') return;
+    const hasAnyObserved = editingGroups.some(g =>
+      g.parameters.some(p => String(p.observedValue || '').trim().length > 0)
+    );
+    if (!hasAnyObserved) {
+      setConfirmBlankSubmitOpen(true);
+      return;
+    }
+    executeSubmitVerification();
   };
 
   const pendingCount = reports.filter(r => r.status === 'PENDING_ENTRY' || r.status === 'UNDER_PROCESSING' || r.status === 'REJECTED').length;
@@ -463,9 +557,21 @@ export const ResultEntry: React.FC = () => {
 
   const totalWorklistEntries = filteredReports.length;
   const totalWorklistPages = Math.ceil(totalWorklistEntries / worklistPageSize) || 1;
-  const worklistStartIndex = (worklistCurrentPage - 1) * worklistPageSize;
+  const safeWorklistPage = Math.min(worklistCurrentPage, totalWorklistPages);
+  const worklistStartIndex = (safeWorklistPage - 1) * worklistPageSize;
   const worklistEndIndex = Math.min(worklistStartIndex + worklistPageSize, totalWorklistEntries);
   const paginatedReports = filteredReports.slice(worklistStartIndex, worklistEndIndex);
+  const isPublishedReadOnly = activeReport?.status === 'PUBLISHED';
+
+  const catalogFilteredTests = tests.filter(t => {
+    const q = catalogTestSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      t.name.toLowerCase().includes(q) ||
+      t.code.toLowerCase().includes(q) ||
+      (t.category && t.category.toLowerCase().includes(q))
+    );
+  });
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 space-y-6">
@@ -535,6 +641,7 @@ export const ResultEntry: React.FC = () => {
             <button
               onClick={() => {
                 setWorklistTab('PENDING');
+                setWorklistCurrentPage(1);
                 const firstPending = reports.find(r => r.status === 'PENDING_ENTRY' || r.status === 'UNDER_PROCESSING' || r.status === 'REJECTED');
                 if (firstPending) handleSelectReport(firstPending);
               }}
@@ -547,6 +654,7 @@ export const ResultEntry: React.FC = () => {
             <button
               onClick={() => {
                 setWorklistTab('SUBMITTED');
+                setWorklistCurrentPage(1);
                 const firstSubmitted = reports.find(r => r.status === 'AWAITING_VERIFICATION');
                 if (firstSubmitted) handleSelectReport(firstSubmitted);
               }}
@@ -557,7 +665,10 @@ export const ResultEntry: React.FC = () => {
               Submitted ({submittedCount})
             </button>
             <button
-              onClick={() => setWorklistTab('ALL')}
+              onClick={() => {
+                setWorklistTab('ALL');
+                setWorklistCurrentPage(1);
+              }}
               className={`py-1.5 px-2.5 rounded-lg text-center transition cursor-pointer ${
                 worklistTab === 'ALL' ? 'bg-white text-slate-800 shadow-xs font-bold' : 'text-slate-600 hover:text-slate-900'
               }`}
@@ -578,7 +689,7 @@ export const ResultEntry: React.FC = () => {
                   setWorklistCurrentPage(1);
                 }}
                 placeholder="Search RPT, Patient, Ref..."
-                className="w-full pl-8.5 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:border-blue-600 outline-none font-mono"
+                className="w-full pl-9 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:border-blue-600 outline-none font-mono"
               />
               {searchQuery && (
                 <button
@@ -663,20 +774,20 @@ export const ResultEntry: React.FC = () => {
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                disabled={worklistCurrentPage <= 1}
-                onClick={() => setWorklistCurrentPage(prev => Math.max(1, prev - 1))}
+                disabled={safeWorklistPage <= 1}
+                onClick={() => setWorklistCurrentPage(Math.max(1, safeWorklistPage - 1))}
                 className="p-1.5 bg-slate-50 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 rounded-lg border border-slate-200 transition cursor-pointer"
                 title="Previous Page"
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
               </button>
               <span className="font-semibold text-slate-700 text-xs px-1">
-                {worklistCurrentPage} / {totalWorklistPages}
+                {safeWorklistPage} / {totalWorklistPages}
               </span>
               <button
                 type="button"
-                disabled={worklistCurrentPage >= totalWorklistPages}
-                onClick={() => setWorklistCurrentPage(prev => Math.min(totalWorklistPages, prev + 1))}
+                disabled={safeWorklistPage >= totalWorklistPages}
+                onClick={() => setWorklistCurrentPage(Math.min(totalWorklistPages, safeWorklistPage + 1))}
                 className="p-1.5 bg-slate-50 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 rounded-lg border border-slate-200 transition cursor-pointer"
                 title="Next Page"
               >
@@ -761,15 +872,24 @@ export const ResultEntry: React.FC = () => {
                   {/* User's Red Box Section: "Add New Table" Section Button */}
                   <button
                     type="button"
+                    disabled={isPublishedReadOnly}
                     onClick={() => setAddTableModalOpen(true)}
-                    className="flex items-center gap-1.5 px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer"
-                    title="Add a new diagnostic investigation table to this report"
+                    className="flex items-center gap-1.5 px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-45 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer"
+                    title={isPublishedReadOnly ? 'Published reports are locked against modification' : 'Add a new diagnostic investigation table to this report'}
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>Add New Table</span>
                   </button>
                 </div>
               </div>
+
+              {/* Verified & Published Read-Only Lock Notice */}
+              {isPublishedReadOnly && (
+                <div className="bg-emerald-50 border border-emerald-300 rounded-xl p-3.5 flex items-center gap-2.5 text-xs text-emerald-900 font-semibold">
+                  <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>This report is verified and published by the Consultant Pathologist ({activeReport.pathologistName || 'Consultant Pathologist'}). Result values and tables are locked (read-only).</span>
+                </div>
+              )}
 
               {/* Pathologist Correction Alert Banner */}
               {activeReport.correctionRemarks && (
@@ -860,8 +980,9 @@ export const ResultEntry: React.FC = () => {
                               </span>
                               <button
                                 type="button"
+                                disabled={isPublishedReadOnly}
                                 onClick={() => handleStartEditTitle(gIdx, group)}
-                                className="p-1 hover:bg-slate-200 rounded text-slate-500 hover:text-blue-700 transition cursor-pointer"
+                                className="p-1 hover:bg-slate-200 disabled:opacity-40 disabled:cursor-not-allowed rounded text-slate-500 hover:text-blue-700 transition cursor-pointer"
                                 title="Edit Table Title & Category"
                               >
                                 <Edit2 className="w-3.5 h-3.5" />
@@ -873,8 +994,9 @@ export const ResultEntry: React.FC = () => {
                             {/* Toggle Structure Edit Mode for this table */}
                             <button
                               type="button"
+                              disabled={isPublishedReadOnly}
                               onClick={() => toggleGroupEditable(gIdx)}
-                              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer flex items-center gap-1 border ${
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1 border ${
                                 isGroupEditable
                                   ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
                                   : 'bg-white hover:bg-slate-200/70 text-slate-700 border-slate-300'
@@ -888,8 +1010,9 @@ export const ResultEntry: React.FC = () => {
                             {/* Add Parameter Row button */}
                             <button
                               type="button"
+                              disabled={isPublishedReadOnly}
                               onClick={() => handleAddParameter(gIdx)}
-                              className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg text-[11px] font-semibold transition cursor-pointer flex items-center gap-1"
+                              className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-40 disabled:cursor-not-allowed text-emerald-800 border border-emerald-300 rounded-lg text-[11px] font-semibold transition cursor-pointer flex items-center gap-1"
                               title="Add new parameter row to this table"
                             >
                               <Plus className="w-3 h-3" />
@@ -899,8 +1022,9 @@ export const ResultEntry: React.FC = () => {
                             {/* Delete Table button */}
                             <button
                               type="button"
+                              disabled={isPublishedReadOnly}
                               onClick={() => handleDeleteGroup(gIdx)}
-                              className="p-1 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-lg transition cursor-pointer"
+                              className="p-1 bg-red-50 hover:bg-red-100 disabled:opacity-40 disabled:cursor-not-allowed text-red-700 border border-red-200 rounded-lg transition cursor-pointer"
                               title="Delete this entire table"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -970,14 +1094,15 @@ export const ResultEntry: React.FC = () => {
                                         )}
                                       </td>
 
-                                      {/* Observed Value (Always editable for fast result entry) */}
+                                      {/* Observed Value (Always editable unless report is Published) */}
                                       <td className="py-2 px-3">
                                         <input
                                           type="text"
+                                          disabled={isPublishedReadOnly}
                                           value={param.observedValue}
                                           onChange={(e) => handleValueChange(gIdx, pIdx, e.target.value)}
                                           placeholder="Enter value"
-                                          className={`w-32 px-2.5 py-1.5 rounded-lg border font-mono font-bold text-xs outline-none transition ${
+                                          className={`w-32 px-2.5 py-1.5 rounded-lg border font-mono font-bold text-xs outline-none transition disabled:opacity-75 disabled:cursor-not-allowed ${
                                             isCritical ? 'border-red-500 bg-red-100 text-red-900 focus:ring-2 focus:ring-red-300' :
                                             isHigh ? 'border-amber-500 bg-amber-50 text-amber-900' :
                                             isLow ? 'border-blue-500 bg-blue-50 text-blue-900' :
@@ -1020,9 +1145,10 @@ export const ResultEntry: React.FC = () => {
                                       <td className="py-2.5 px-3 text-center">
                                         <div className="relative inline-flex items-center">
                                           <select
+                                            disabled={isPublishedReadOnly}
                                             value={param.flag}
                                             onChange={(e) => handleFlagChange(gIdx, pIdx, e.target.value as ResultFlag)}
-                                            className={`appearance-none pl-2.5 pr-6 py-1 rounded-md text-[10px] font-bold border cursor-pointer outline-none transition shadow-2xs font-mono uppercase ${
+                                            className={`appearance-none pl-2.5 pr-6 py-1 rounded-md text-[10px] font-bold border cursor-pointer disabled:opacity-75 disabled:cursor-not-allowed outline-none transition shadow-2xs font-mono uppercase ${
                                               isCritical ? 'bg-red-600 text-white border-red-700 hover:bg-red-700' :
                                               isHigh ? 'bg-amber-100 text-amber-900 border-amber-300 hover:bg-amber-200' :
                                               isLow ? 'bg-blue-100 text-blue-900 border-blue-300 hover:bg-blue-200' :
@@ -1090,20 +1216,22 @@ export const ResultEntry: React.FC = () => {
                   <label className="block font-semibold text-slate-700 mb-1">Technician Findings / Remarks</label>
                   <textarea
                     rows={3}
+                    disabled={isPublishedReadOnly}
                     value={clinicalRemarks}
                     onChange={(e) => setClinicalRemarks(e.target.value)}
                     placeholder="e.g. Mildly hemolyzed or repeated on dilution"
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:border-blue-600 outline-none"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:border-blue-600 outline-none disabled:opacity-75 disabled:cursor-not-allowed"
                   />
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Suggested Clinical Interpretation</label>
                   <textarea
                     rows={3}
+                    disabled={isPublishedReadOnly}
                     value={interpretation}
                     onChange={(e) => setInterpretation(e.target.value)}
                     placeholder="Diagnostic interpretation for the pathologist review"
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:border-blue-600 outline-none"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:border-blue-600 outline-none disabled:opacity-75 disabled:cursor-not-allowed"
                   />
                 </div>
               </div>
@@ -1129,16 +1257,18 @@ export const ResultEntry: React.FC = () => {
                 <div className="flex items-center gap-3">
                   <button
                     type="button"
+                    disabled={isPublishedReadOnly}
                     onClick={handleSaveDraft}
-                    className="px-4 py-2 border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+                    className="px-4 py-2 border border-slate-300 hover:bg-slate-50 disabled:opacity-45 disabled:cursor-not-allowed text-slate-700 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
                   >
-                    <Save className="w-4 h-4" /> Save as Draft
+                    <Save className="w-4 h-4" /> {activeReport.status === 'AWAITING_VERIFICATION' ? 'Update Submitted' : 'Save as Draft'}
                   </button>
 
                   <button
                     type="button"
+                    disabled={isPublishedReadOnly}
                     onClick={handleSubmitVerification}
-                    className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow-md shadow-blue-500/20 transition cursor-pointer"
+                    className="px-5 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-45 disabled:cursor-not-allowed text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow-md shadow-blue-500/20 transition cursor-pointer"
                   >
                     <Send className="w-4 h-4" /> Submit for Pathologist Verification
                   </button>
@@ -1202,14 +1332,22 @@ export const ResultEntry: React.FC = () => {
               {addTableMode === 'catalog' ? (
                 <div className="space-y-3">
                   <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Filter Master Catalog Tests</label>
+                    <input
+                      type="text"
+                      value={catalogTestSearch}
+                      onChange={(e) => setCatalogTestSearch(e.target.value)}
+                      placeholder="Search test name, code (e.g. HEM-001), or department..."
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:border-blue-600 outline-none mb-2"
+                    />
                     <label className="block font-semibold text-slate-700 mb-1">Select Diagnostic Test / Panel</label>
                     <select
                       value={selectedCatalogTestId}
                       onChange={(e) => setSelectedCatalogTestId(e.target.value)}
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:border-blue-600 outline-none"
                     >
-                      <option value="">-- Choose Test from Catalog --</option>
-                      {tests.map(t => (
+                      <option value="">-- Choose Test from Catalog ({catalogFilteredTests.length}) --</option>
+                      {catalogFilteredTests.map(t => (
                         <option key={t.id} value={t.id}>
                           {t.name} ({t.category}) &bull; {t.parameters?.length || 1} parameters
                         </option>
@@ -1325,6 +1463,68 @@ export const ResultEntry: React.FC = () => {
                   </div>
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Delete Investigation Table Modal */}
+      {deletingGroupIndex !== null && editingGroups[deletingGroupIndex] && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-6 text-center border border-slate-100 animate-in fade-in zoom-in-95 duration-150">
+            <div className="w-12 h-12 bg-red-100 text-red-600 rounded-2xl flex items-center justify-center mx-auto mb-3">
+              <Trash2 className="w-6 h-6" />
+            </div>
+            <h3 className="text-base font-bold text-slate-900 mb-1">Remove Investigation Table?</h3>
+            <p className="text-xs text-slate-500 mb-4 leading-relaxed">
+              Remove <strong className="text-slate-900">{editingGroups[deletingGroupIndex].testName}</strong> from this diagnostic report?
+            </p>
+            <div className="flex items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => setDeletingGroupIndex(null)}
+                className="px-4 py-2 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteGroup}
+                className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer"
+              >
+                Confirm Remove
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Empty Result Submission Modal */}
+      {confirmBlankSubmitOpen && activeReport && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 text-center border border-slate-100 animate-in fade-in zoom-in-95 duration-150">
+            <div className="w-12 h-12 bg-amber-100 text-amber-600 rounded-2xl flex items-center justify-center mx-auto mb-3">
+              <AlertTriangle className="w-6 h-6" />
+            </div>
+            <h3 className="text-base font-bold text-slate-900 mb-1">No Observed Values Entered</h3>
+            <p className="text-xs text-slate-500 mb-4 leading-relaxed">
+              All parameter values in report <strong className="font-mono text-slate-900">{activeReport.reportNumber}</strong> are currently blank. Are you sure you want to submit an empty report to the Consultant Pathologist?
+            </p>
+            <div className="flex items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmBlankSubmitOpen(false)}
+                className="px-4 py-2 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+              >
+                Go Back &amp; Enter Values
+              </button>
+              <button
+                type="button"
+                onClick={executeSubmitVerification}
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer"
+              >
+                Submit Anyway
+              </button>
             </div>
           </div>
         </div>

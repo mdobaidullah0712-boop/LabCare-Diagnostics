@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useLab } from '../../context/LabContext';
 import { DiagnosticSample, SampleStatus, Patient } from '../../types';
+import { copyToClipboard } from '../../utils/clipboardUtils';
 import { 
   TestTube2, 
   Search, 
@@ -49,7 +50,9 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
     patients, 
     tests, 
     bookings, 
+    reports,
     createBooking, 
+    payDueBalance,
     updatePatient 
   } = useLab();
 
@@ -83,6 +86,19 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
 
   // Toast notification
   const [sampleToast, setSampleToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showSampleToast = (msg: string, duration = 4000) => {
+    setSampleToast(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setSampleToast(null), duration);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   // Show confirmation toast when patient specimen is forwarded from Patient Management
   useEffect(() => {
@@ -90,54 +106,25 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
       const forwardedToast = sessionStorage.getItem('ldms_sample_forward_toast');
       if (forwardedToast) {
         sessionStorage.removeItem('ldms_sample_forward_toast');
-        setSampleToast(forwardedToast);
+        showSampleToast(forwardedToast, 6000);
         setFilterStatus('ALL');
         setSearchQuery('');
         setFromDate('');
         setToDate('');
         setCurrentPage(1);
-        setTimeout(() => setSampleToast(null), 6000);
       }
     } catch {}
   }, []);
 
-  // Robust clipboard copy handler with fallback for HTTP / non-secure origins
+  // Robust clipboard copy handler using shared LAN-safe utility
   const handleCopyText = async (text: string, label: string, key: string) => {
-    let success = false;
-    try {
-      if (navigator?.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        success = true;
-      }
-    } catch {
-      success = false;
-    }
-
-    if (!success) {
-      try {
-        const textArea = document.createElement('textarea');
-        textArea.value = text;
-        textArea.style.position = 'fixed';
-        textArea.style.left = '-9999px';
-        textArea.style.top = '-9999px';
-        document.body.appendChild(textArea);
-        textArea.focus();
-        textArea.select();
-        success = document.execCommand('copy');
-        document.body.removeChild(textArea);
-      } catch (err) {
-        console.error('Fallback copy failed:', err);
-      }
-    }
+    await copyToClipboard(text);
 
     setCopiedKey(key);
-    setSampleToast(`Copied ${label}: ${text}`);
+    showSampleToast(`Copied ${label}: ${text}`, 3500);
     setTimeout(() => {
       setCopiedKey(prev => (prev === key ? null : prev));
     }, 2000);
-    setTimeout(() => {
-      setSampleToast(null);
-    }, 3500);
   };
 
   // Extract YYYY-MM-DD from sample collectionTime
@@ -164,6 +151,24 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
   const [editCollectionTime, setEditCollectionTime] = useState('');
   const [editStatus, setEditStatus] = useState<SampleStatus>('COLLECTED');
   const [editTestsText, setEditTestsText] = useState('');
+
+  // O(1) indexed lookups for table rows
+  const { patientsById, patientsByRef } = useMemo(() => {
+    const byId = new Map<string, Patient>();
+    const byRef = new Map<string, Patient>();
+    patients.forEach(p => {
+      byId.set(p.id, p);
+      if (p.refNumber) byRef.set(p.refNumber.toUpperCase(), p);
+    });
+    return { patientsById: byId, patientsByRef: byRef };
+  }, [patients]);
+
+  const getLinkedPatient = (sample: DiagnosticSample): Patient | undefined => {
+    return (
+      patientsById.get(sample.patientId) ||
+      (sample.patientRef ? patientsByRef.get(sample.patientRef.toUpperCase()) : undefined)
+    );
+  };
 
   // Helper to determine accurate payment status for a patient
   const getPatientPaymentStatus = (patient: Patient | undefined, sample: DiagnosticSample): 'PAID' | 'UNPAID' | 'DUE' => {
@@ -195,6 +200,7 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
       return false;
     }
 
+    const linked = getLinkedPatient(s);
     const q = searchQuery.toLowerCase().trim();
     const matchesSearch = !q || (
       s.patientName.toLowerCase().includes(q) ||
@@ -202,7 +208,9 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
       s.patientRef.toLowerCase().includes(q) ||
       (s.patientId && s.patientId.toLowerCase().includes(q)) ||
       s.sampleType.toLowerCase().includes(q) ||
-      s.containerType.toLowerCase().includes(q)
+      s.containerType.toLowerCase().includes(q) ||
+      s.testNames.some(t => t.toLowerCase().includes(q)) ||
+      Boolean(linked?.mobile && linked.mobile.includes(q))
     );
 
     const matchesStatus = filterStatus === 'ALL' || s.status === filterStatus;
@@ -226,7 +234,8 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
 
   const totalEntries = filteredSamples.length;
   const totalPages = Math.ceil(totalEntries / pageSize) || 1;
-  const startIndex = (currentPage - 1) * pageSize;
+  const safeCurrentPage = Math.min(currentPage, totalPages);
+  const startIndex = (safeCurrentPage - 1) * pageSize;
   const endIndex = Math.min(startIndex + pageSize, totalEntries);
   const paginatedSamples = filteredSamples.slice(startIndex, endIndex);
 
@@ -241,6 +250,7 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
   const completedTestedCount = allArchivedTestedSamples.filter(s => s.status !== 'PROCESSING').length;
 
   const filteredArchivedTestedSamples = allArchivedTestedSamples.filter(s => {
+    const linked = getLinkedPatient(s);
     const q = archiveSearchQuery.toLowerCase().trim();
     const matchesSearch = !q || (
       s.patientName.toLowerCase().includes(q) ||
@@ -249,7 +259,8 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
       (s.patientId && s.patientId.toLowerCase().includes(q)) ||
       s.testNames.some(t => t.toLowerCase().includes(q)) ||
       s.sampleType.toLowerCase().includes(q) ||
-      s.containerType.toLowerCase().includes(q)
+      s.containerType.toLowerCase().includes(q) ||
+      Boolean(linked?.mobile && linked.mobile.includes(q))
     );
 
     let matchesStatus = true;
@@ -273,7 +284,8 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
 
   const archiveTotalEntries = filteredArchivedTestedSamples.length;
   const archiveTotalPages = Math.ceil(archiveTotalEntries / archivePageSize) || 1;
-  const archiveStartIndex = (archiveCurrentPage - 1) * archivePageSize;
+  const safeArchiveCurrentPage = Math.min(archiveCurrentPage, archiveTotalPages);
+  const archiveStartIndex = (safeArchiveCurrentPage - 1) * archivePageSize;
   const archiveEndIndex = Math.min(archiveStartIndex + archivePageSize, archiveTotalEntries);
   const paginatedArchivedTestedSamples = filteredArchivedTestedSamples.slice(archiveStartIndex, archiveEndIndex);
 
@@ -299,6 +311,7 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
   const handleConfirmRejection = () => {
     if (rejectModalSample) {
       updateSampleStatus(rejectModalSample.id, 'REJECTED', rejectionReason);
+      showSampleToast(`Sample ${rejectModalSample.barcode} rejected (${rejectionReason}).`, 4000);
       setRejectModalSample(null);
     }
   };
@@ -310,8 +323,12 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
     setEditLocation(sample.location);
     setEditCollectedBy(sample.collectedBy || '');
     const d = sample.collectionTime ? new Date(sample.collectionTime) : new Date();
-    setEditCollectionDate(d.toISOString().split('T')[0]);
-    setEditCollectionTime(d.toTimeString().slice(0, 5));
+    const validDate = isNaN(d.getTime()) ? new Date() : d;
+    const localYear = validDate.getFullYear();
+    const localMonth = String(validDate.getMonth() + 1).padStart(2, '0');
+    const localDay = String(validDate.getDate()).padStart(2, '0');
+    setEditCollectionDate(`${localYear}-${localMonth}-${localDay}`);
+    setEditCollectionTime(validDate.toTimeString().slice(0, 5));
     setEditStatus(sample.status);
     setEditTestsText(sample.testNames.join(', '));
   };
@@ -325,27 +342,40 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
       .map(t => t.trim())
       .filter(Boolean);
 
-    const collectionIso = editCollectionDate 
+    const collectionIso = editCollectionDate
       ? new Date(`${editCollectionDate}T${editCollectionTime || '10:00'}:00`).toISOString()
       : editingSample.collectionTime;
 
+    const movingToProcessing = editStatus === 'PROCESSING' && editingSample.status !== 'PROCESSING';
+    const movingOutOfProcessing = editStatus !== 'PROCESSING' && (editingSample.status === 'PROCESSING' || editingSample.isTestedArchived);
+
     updateSample(editingSample.id, {
-      sampleType: editSampleType,
-      containerType: editContainerType,
+      sampleType: editSampleType.trim() || editingSample.sampleType,
+      containerType: editContainerType.trim() || editingSample.containerType,
       location: editLocation,
       collectedBy: editCollectedBy.trim() || undefined,
       collectionTime: collectionIso,
-      status: editStatus,
-      testNames: testNames.length > 0 ? testNames : editingSample.testNames
+      status: movingToProcessing ? editingSample.status : editStatus,
+      testNames: testNames.length > 0 ? testNames : editingSample.testNames,
+      ...(movingOutOfProcessing ? { isTestedArchived: false, testedAt: undefined } : {})
     });
+
+    if (movingToProcessing) {
+      updateSampleStatus(editingSample.id, 'PROCESSING');
+      showSampleToast(`Sample ${editingSample.barcode} updated, archived & sent to Medical Technologist Workstation.`, 5000);
+    } else {
+      showSampleToast(`Updated specimen details for ${editingSample.barcode}.`, 3000);
+    }
 
     setEditingSample(null);
   };
 
   const handleConfirmDeleteSample = () => {
     if (deletingSample) {
+      const targetBarcode = deletingSample.barcode;
       deleteSample(deletingSample.id);
       setDeletingSample(null);
+      showSampleToast(`Deleted sample ${targetBarcode}.`, 3000);
     }
   };
 
@@ -365,33 +395,49 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
     if (onNavigate) {
       onNavigate('patients');
     } else {
-      setSampleToast(`Sent ${sample.patientName} back to Patient Management & Registration for billing confirmation.`);
-      setTimeout(() => setSampleToast(null), 4000);
+      showSampleToast(`Sent ${sample.patientName} back to Patient Management & Registration for billing confirmation.`, 4000);
     }
   };
 
-  // Direct quick confirmation of bill as PAID right at the phlebotomy desk
+  // Direct quick confirmation of bill as PAID right at the phlebotomy desk (avoids duplicate bookings when due exists)
   const handleDirectQuickConfirmPaid = (sample: DiagnosticSample, linkedPat: Patient | undefined) => {
     if (linkedPat) {
-      const sampleTestIds = sample.testNames
-        .map(name => resolveDiagnosticTestItem(name, tests).id)
-        .filter((id): id is string => Boolean(id));
-      const finalTestIds = sampleTestIds.length > 0 ? sampleTestIds : (linkedPat.selectedTestIds || []);
-      const computedTotal = finalTestIds.reduce(
-        (sum, id) => sum + resolveDiagnosticTestItem(id, tests).price,
-        0
+      const existingBookings = bookings.filter(
+        b =>
+          b.patientId === linkedPat.id ||
+          (linkedPat.refNumber && b.patientRef?.toUpperCase() === linkedPat.refNumber.toUpperCase()) ||
+          (sample.bookingId && b.id === sample.bookingId)
       );
+      const totalDueInBookings = existingBookings.reduce((sum, b) => sum + (b.dueAmount || 0), 0);
+      const dueToClear = Math.max(linkedPat.outstandingBalance || 0, totalDueInBookings);
 
-      createBooking({
-        patientId: linkedPat.id,
-        testIds: finalTestIds,
-        packageIds: [],
-        discountAmount: 0,
-        discountPercent: 0,
-        paidAmount: computedTotal,
-        paymentMethod: 'UPI',
-        referringDoctorId: linkedPat.referringDoctorId || undefined
-      });
+      if (dueToClear > 0) {
+        payDueBalance(linkedPat.id, dueToClear, 'UPI', 'Settled at Phlebotomy Desk');
+      } else if (existingBookings.length === 0) {
+        const sampleTestIds = sample.testNames
+          .map(name => resolveDiagnosticTestItem(name, tests).id)
+          .filter((id): id is string => Boolean(id));
+        const finalTestIds = sampleTestIds.length > 0 ? sampleTestIds : (linkedPat.selectedTestIds || []);
+        const computedTotal = finalTestIds.reduce(
+          (sum, id) => sum + resolveDiagnosticTestItem(id, tests).price,
+          0
+        );
+
+        const res = createBooking({
+          patientId: linkedPat.id,
+          testIds: finalTestIds,
+          packageIds: [],
+          discountAmount: 0,
+          discountPercent: 0,
+          paidAmount: computedTotal,
+          paymentMethod: 'UPI',
+          referringDoctorId: linkedPat.referringDoctorId || undefined
+        });
+
+        if (res.success && res.booking) {
+          updateSample(sample.id, { bookingId: res.booking.id });
+        }
+      }
 
       updatePatient(linkedPat.id, {
         paymentStatus: 'PAID',
@@ -399,9 +445,33 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
       });
     }
 
-    setSampleToast(`Bill confirmed as PAID for ${sample.patientName} (${sample.patientRef})!`);
-    setTimeout(() => setSampleToast(null), 4000);
+    showSampleToast(`Bill confirmed as PAID for ${sample.patientName} (${sample.patientRef})!`, 4000);
     setSendBackModalSample(null);
+  };
+
+  // Open linked report in Result Entry directly from Archive Tested Sample
+  const handleOpenResultEntryFromArchive = (sample: DiagnosticSample) => {
+    const matchedReport =
+      reports.find(r => sample.bookingId && r.bookingId === sample.bookingId && r.status !== 'PUBLISHED') ||
+      reports.find(
+        r =>
+          (sample.patientId && r.patientId === sample.patientId) ||
+          (sample.patientRef && r.patientRef?.toUpperCase() === sample.patientRef.toUpperCase())
+      );
+
+    if (matchedReport) {
+      try {
+        sessionStorage.setItem('ldms_select_report_id', matchedReport.id);
+      } catch {}
+    } else {
+      updateSampleStatus(sample.id, 'PROCESSING');
+    }
+
+    if (onNavigate) {
+      onNavigate('result-entry');
+    } else {
+      showSampleToast(`Report ready for ${sample.patientName} in Diagnostic Test Result Entry.`, 4000);
+    }
   };
 
   return (
@@ -445,14 +515,20 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
           <input
             type="text"
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Scan / Search Barcode or Patient..."
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setCurrentPage(1);
+            }}
+            placeholder="Scan / Search Barcode, Patient, Mobile, Test..."
             className="w-full pl-10 pr-9 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:border-blue-600 outline-none font-mono"
           />
           {searchQuery && (
             <button
               type="button"
-              onClick={() => setSearchQuery('')}
+              onClick={() => {
+                setSearchQuery('');
+                setCurrentPage(1);
+              }}
               className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-200/70 transition cursor-pointer"
               title="Clear search"
             >
@@ -470,14 +546,20 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
             <input
               type="date"
               value={fromDate}
-              onChange={(e) => setFromDate(e.target.value)}
+              onChange={(e) => {
+                setFromDate(e.target.value);
+                setCurrentPage(1);
+              }}
               className="bg-transparent text-xs text-slate-700 outline-none cursor-pointer font-sans"
               title="Filter samples from this collection date"
             />
             {fromDate && (
               <button
                 type="button"
-                onClick={() => setFromDate('')}
+                onClick={() => {
+                  setFromDate('');
+                  setCurrentPage(1);
+                }}
                 className="p-0.5 text-slate-400 hover:text-slate-600 rounded-md hover:bg-slate-200 transition cursor-pointer"
                 title="Clear From Date"
               >
@@ -493,14 +575,20 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
             <input
               type="date"
               value={toDate}
-              onChange={(e) => setToDate(e.target.value)}
+              onChange={(e) => {
+                setToDate(e.target.value);
+                setCurrentPage(1);
+              }}
               className="bg-transparent text-xs text-slate-700 outline-none cursor-pointer font-sans"
               title="Filter samples up to this collection date"
             />
             {toDate && (
               <button
                 type="button"
-                onClick={() => setToDate('')}
+                onClick={() => {
+                  setToDate('');
+                  setCurrentPage(1);
+                }}
                 className="p-0.5 text-slate-400 hover:text-slate-600 rounded-md hover:bg-slate-200 transition cursor-pointer"
                 title="Clear To Date"
               >
@@ -516,6 +604,7 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
               onClick={() => {
                 setFromDate('');
                 setToDate('');
+                setCurrentPage(1);
               }}
               className="text-[11px] font-semibold text-blue-600 hover:text-blue-800 hover:underline px-1.5 cursor-pointer"
               title="Reset Date Filters"
@@ -527,15 +616,15 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
 
         {/* Status Filter Buttons */}
         <div className="flex items-center gap-1.5 overflow-x-auto w-full lg:w-auto text-xs font-semibold">
-          {['ALL', 'COLLECTION_PENDING', 'COLLECTED', 'ACCEPTED', 'PROCESSING', 'REJECTED'].map((st) => (
+          {['ALL', 'COLLECTION_PENDING', 'COLLECTED', 'RECEIVED_IN_LAB', 'ACCEPTED', 'PROCESSING', 'REJECTED', 'RECOLLECTION_REQUIRED'].map((st) => (
             <button
               key={st}
               onClick={() => {
                 if (st === 'PROCESSING') {
                   setArchiveFilterStatus('PROCESSING');
+                  setArchiveCurrentPage(1);
                   document.getElementById('archive-tested-sample-section')?.scrollIntoView({ behavior: 'smooth' });
-                  setSampleToast('Viewing In-Analyzer tested samples in Archive Tested Sample table.');
-                  setTimeout(() => setSampleToast(null), 3000);
+                  showSampleToast('Viewing In-Analyzer tested samples in Archive Tested Sample table.', 3000);
                 } else {
                   setFilterStatus(st);
                   setCurrentPage(1);
@@ -595,10 +684,7 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
                 </tr>
               ) : (
                 paginatedSamples.map((sample) => {
-                  const linkedPatient = patients.find(p => 
-                    p.id === sample.patientId || 
-                    (sample.patientRef && p.refNumber.toUpperCase() === sample.patientRef.toUpperCase())
-                  );
+                  const linkedPatient = getLinkedPatient(sample);
                   const patientPaymentStatus = getPatientPaymentStatus(linkedPatient, sample);
 
                   return (
@@ -784,8 +870,7 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
                                 type="button"
                                 onClick={() => {
                                   updateSampleStatus(sample.id, 'PROCESSING');
-                                  setSampleToast(`Sample ${sample.barcode} (${sample.patientName}) moved to Archive & sent to Medical Technologist Workstation for Result Entry.`);
-                                  setTimeout(() => setSampleToast(null), 5000);
+                                  showSampleToast(`Sample ${sample.barcode} (${sample.patientName}) moved to Archive & sent to Medical Technologist Workstation for Result Entry.`, 6000);
                                 }}
                                 className="px-2 py-1 bg-teal-600 hover:bg-teal-700 text-white font-semibold rounded-lg shadow-xs transition text-[11px] cursor-pointer"
                                 title="Run Test (Sends sample data to Medical Technologist Workstation for Result Entry & moves to Archive)"
@@ -888,8 +973,8 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              disabled={currentPage <= 1}
-              onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
+              disabled={safeCurrentPage <= 1}
+              onClick={() => setCurrentPage(Math.max(1, safeCurrentPage - 1))}
               className="flex items-center gap-1 px-3 py-1.5 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 rounded-lg font-medium border border-slate-200 transition cursor-pointer"
             >
               <ChevronLeft className="w-3.5 h-3.5" />
@@ -899,7 +984,7 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
             {/* Page numbers */}
             <div className="flex items-center gap-1">
               {Array.from({ length: totalPages }, (_, i) => i + 1)
-                .filter(p => p === 1 || p === totalPages || Math.abs(p - currentPage) <= 1)
+                .filter(p => p === 1 || p === totalPages || Math.abs(p - safeCurrentPage) <= 1)
                 .map((page, idx, arr) => {
                   const prev = arr[idx - 1];
                   return (
@@ -911,7 +996,7 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
                         type="button"
                         onClick={() => setCurrentPage(page)}
                         className={`min-w-[28px] h-7 px-2 rounded-lg font-semibold transition cursor-pointer ${
-                          currentPage === page
+                          safeCurrentPage === page
                             ? 'bg-blue-600 text-white shadow-xs'
                             : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
                         }`}
@@ -925,8 +1010,8 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
 
             <button
               type="button"
-              disabled={currentPage >= totalPages}
-              onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
+              disabled={safeCurrentPage >= totalPages}
+              onClick={() => setCurrentPage(Math.min(totalPages, safeCurrentPage + 1))}
               className="flex items-center gap-1 px-3 py-1.5 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 rounded-lg font-medium border border-slate-200 transition cursor-pointer"
             >
               <span>Next</span>
@@ -1091,6 +1176,21 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
               )}
             </div>
 
+            {(archiveFromDate || archiveToDate) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setArchiveFromDate('');
+                  setArchiveToDate('');
+                  setArchiveCurrentPage(1);
+                }}
+                className="text-[11px] font-semibold text-teal-600 hover:text-teal-800 hover:underline px-1.5 cursor-pointer"
+                title="Reset Archive Date Filters"
+              >
+                Reset Dates
+              </button>
+            )}
+
             {/* Show Entries Dropdown */}
             <div className="flex items-center gap-2 text-xs text-slate-600">
               <span className="font-medium text-slate-500 whitespace-nowrap">Show</span>
@@ -1139,10 +1239,7 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
                 </tr>
               ) : (
                 paginatedArchivedTestedSamples.map((sample) => {
-                  const linkedPatient = patients.find(p => 
-                    p.id === sample.patientId || 
-                    (sample.patientRef && p.refNumber?.toUpperCase() === sample.patientRef.toUpperCase())
-                  );
+                  const linkedPatient = getLinkedPatient(sample);
 
                   return (
                     <tr key={`archive-${sample.id}`} className="hover:bg-slate-50/80 transition">
@@ -1315,6 +1412,19 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
                       {/* 9. Actions */}
                       <td className="py-3 px-4 text-center">
                         <div className="flex items-center justify-center gap-1.5">
+                          {/* Direct Open Result Entry */}
+                          {onNavigate && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenResultEntryFromArchive(sample)}
+                              className="px-2 py-1 bg-teal-50 hover:bg-teal-100 text-teal-800 font-semibold rounded-lg transition border border-teal-200 cursor-pointer flex items-center gap-1 text-[11px]"
+                              title="Open in Diagnostic Test Result Entry"
+                            >
+                              <FlaskConical className="w-3 h-3" />
+                              <span>Result Entry</span>
+                            </button>
+                          )}
+
                           {/* Print Option */}
                           <button
                             type="button"
@@ -1334,8 +1444,7 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
                                 testedAt: undefined, 
                                 status: 'ACCEPTED' 
                               });
-                              setSampleToast(`Sample ${sample.barcode} restored to Active Accessioning table.`);
-                              setTimeout(() => setSampleToast(null), 3500);
+                              showSampleToast(`Sample ${sample.barcode} restored to Active Accessioning table.`, 3500);
                             }}
                             className="p-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg transition border border-blue-200 cursor-pointer"
                             title="Restore to Active Accessioning Table"
@@ -1343,14 +1452,10 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
                             <RotateCw className="w-3.5 h-3.5" />
                           </button>
 
-                          {/* Remove from Archive / Delete Option */}
+                          {/* Remove from Archive / Delete Option (via confirmation modal) */}
                           <button
                             type="button"
-                            onClick={() => {
-                              deleteSample(sample.id);
-                              setSampleToast(`Sample ${sample.barcode} deleted.`);
-                              setTimeout(() => setSampleToast(null), 3000);
-                            }}
+                            onClick={() => setDeletingSample(sample)}
                             className="p-1.5 bg-red-50 hover:bg-red-100 text-red-700 rounded-lg transition border border-red-200 cursor-pointer"
                             title="Delete Sample"
                           >
@@ -1377,8 +1482,8 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              disabled={archiveCurrentPage <= 1}
-              onClick={() => setArchiveCurrentPage(prev => Math.max(1, prev - 1))}
+              disabled={safeArchiveCurrentPage <= 1}
+              onClick={() => setArchiveCurrentPage(Math.max(1, safeArchiveCurrentPage - 1))}
               className="flex items-center gap-1 px-3 py-1.5 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 rounded-lg font-medium border border-slate-200 transition cursor-pointer"
             >
               <ChevronLeft className="w-3.5 h-3.5" />
@@ -1388,7 +1493,7 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
             {/* Page numbers */}
             <div className="flex items-center gap-1">
               {Array.from({ length: archiveTotalPages }, (_, i) => i + 1)
-                .filter(p => p === 1 || p === archiveTotalPages || Math.abs(p - archiveCurrentPage) <= 1)
+                .filter(p => p === 1 || p === archiveTotalPages || Math.abs(p - safeArchiveCurrentPage) <= 1)
                 .map((page, idx, arr) => {
                   const prev = arr[idx - 1];
                   return (
@@ -1400,7 +1505,7 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
                         type="button"
                         onClick={() => setArchiveCurrentPage(page)}
                         className={`min-w-[28px] h-7 px-2 rounded-lg font-semibold transition cursor-pointer ${
-                          archiveCurrentPage === page
+                          safeArchiveCurrentPage === page
                             ? 'bg-teal-600 text-white shadow-xs'
                             : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
                         }`}
@@ -1414,8 +1519,8 @@ export const SampleCollectionTracking: React.FC<SampleCollectionTrackingProps> =
 
             <button
               type="button"
-              disabled={archiveCurrentPage >= archiveTotalPages}
-              onClick={() => setArchiveCurrentPage(prev => Math.min(archiveTotalPages, prev + 1))}
+              disabled={safeArchiveCurrentPage >= archiveTotalPages}
+              onClick={() => setArchiveCurrentPage(Math.min(archiveTotalPages, safeArchiveCurrentPage + 1))}
               className="flex items-center gap-1 px-3 py-1.5 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 rounded-lg font-medium border border-slate-200 transition cursor-pointer"
             >
               <span>Next</span>
